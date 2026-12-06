@@ -39,18 +39,26 @@
   const DEFAULTS = {
     empresa: { id: 'empresa', nombre: '', nombreCorto: '', tituloApp: 'Control de Stock' },
     firebase: {},
+    // false = solo stock físico (cantidades): sin precios, costos ni gastos.
+    controlValores: false,
     regional: { pais: 'PY' },
     tema: { primario: '#101B33', acento: '#C77D14' },
     modulos: {
       compras: true, proveedores: true, sectores: true, reportes: true,
       tomaInventario: true, ajusteInventario: true, activos: true,
     },
-    movimientos: { entradaManual: undefined, sectorObligatorioEnSalida: true, permitirStockNegativo: false },
+    movimientos: {
+      entradaManual: undefined,
+      origenObligatorioEnIngreso: false,
+      sectorObligatorioEnSalida: true,
+      personaObligatoriaEnSalida: false,
+      permitirStockNegativo: false,
+    },
     textos: {
-      insumo: { singular: 'Insumo', plural: 'Insumos', genero: 'm' },
+      insumo: { singular: 'Artículo', plural: 'Artículos', genero: 'm' },
       deposito: { singular: 'Depósito', plural: 'Depósitos', genero: 'm' },
       sector: { singular: 'Sector', plural: 'Sectores', genero: 'm' },
-      proveedor: { singular: 'Proveedor', plural: 'Proveedores', genero: 'm' },
+      proveedor: { singular: 'Origen', plural: 'Orígenes', genero: 'm' },
       activo: { singular: 'Activo', plural: 'Activos', genero: 'm' },
       categoria: { singular: 'Categoría', plural: 'Categorías', genero: 'f' },
     },
@@ -146,6 +154,16 @@
   cfg.empresa.nombreCorto = cfg.empresa.nombreCorto || cfg.empresa.nombre;
 
   // Reglas de coherencia entre módulos
+  cfg.controlValores = cfg.controlValores === true;
+  if (!cfg.controlValores) {
+    // Solo stock físico: Compras (facturas con precio) no aplica; el stock
+    // entra por "Ingreso" (producto + cantidad + origen) y no hay costos.
+    if (crudo.modulos && crudo.modulos.compras === true) {
+      console.warn('[config] modulos.compras requiere controlValores: true. Se desactiva Compras.');
+    }
+    cfg.modulos.compras = false;
+    cfg.activos.mostrarCostoEnFormulario = false;
+  }
   if (cfg.modulos.compras && !cfg.modulos.proveedores) {
     console.warn('[config] modulos.compras requiere modulos.proveedores: se habilita proveedores automáticamente.');
     cfg.modulos.proveedores = true;

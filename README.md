@@ -1,7 +1,9 @@
 # Control de Depósitos — versión genérica (multi-empresa)
 
-App web de control de stock de insumos, depósitos, compras, salidas, inventario
-y activos con QR. **Un mismo código para todas las empresas**: cada empresa
+App web de **control de stock físico**: ingresos (producto, cantidad y origen),
+salidas (cantidad y a qué sector/persona se entrega), depósitos, toma y ajuste
+de inventario y activos con QR. Opcionalmente (`controlValores: true`) también
+compras con precio, costo promedio y gasto por sector. **Un mismo código para todas las empresas**: cada empresa
 tiene su propio repositorio y su propio proyecto de Firebase (su base de
 datos), y lo único que cambia entre una y otra es la carpeta `config/`.
 
@@ -104,4 +106,5 @@ Sin `config/empresa.config.js` la app muestra un aviso explicando cómo crearlo
 - [docs/PERSONALIZAR.md](docs/PERSONALIZAR.md) — referencia de configuración
 - [docs/PROYECTO.md](docs/PROYECTO.md) — qué hace la app, módulos y modelo de datos
 - [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) — patrón técnico (sin build, Firebase, Pages)
+- [docs/VERSIONADO.md](docs/VERSIONADO.md) — cómo se versiona y cómo actualizar cada empresa
 - [CHANGELOG.md](CHANGELOG.md) — historial de versiones

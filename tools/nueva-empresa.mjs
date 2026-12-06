@@ -30,7 +30,7 @@ const ARCHIVO_CONFIG = join(CONFIG_DIR, 'empresa.config.js');
 const PAISES = ['PY', 'AR', 'UY', 'BR', 'CL', 'BO', 'PE', 'CO', 'MX', 'US'];
 const MODULOS = [
   ['compras', 'Compras (facturas de compra con costo)'],
-  ['proveedores', 'Proveedores'],
+  ['proveedores', 'Orígenes (catálogo de dónde vienen los ingresos)'],
   ['sectores', 'Sectores (a quién se entrega cada salida)'],
   ['reportes', 'Reportes (Excel/PDF)'],
   ['tomaInventario', 'Toma de inventario (planilla PDF)'],
@@ -100,15 +100,24 @@ async function preguntar() {
   }
   const firebase = parsearFirebase(bloque);
 
+  console.log('\n¿La empresa controla VALORES (precios, costos, gasto)?');
+  console.log('  n = solo stock físico: ingreso (producto + cantidad + origen) y salida (cantidad + a quién).');
+  const controlValores = await siNo('  Controla valores', false);
+
   console.log('\nMódulos (Enter = sí):');
   const modulos = {};
-  for (const [clave, etiqueta] of MODULOS) modulos[clave] = await siNo(`  ${etiqueta}`, true);
+  for (const [clave, etiqueta] of MODULOS) {
+    if (clave === 'compras' && !controlValores) { modulos.compras = false; continue; }
+    modulos[clave] = await siNo(`  ${etiqueta}`, true);
+  }
 
   console.log('\nNombres que usa la empresa (Enter = dejar el de siempre):');
-  const insumo = await q('  ¿Cómo le dicen a lo que se controla? singular', 'Insumo');
-  const insumos = await q('  …en plural', insumo === 'Insumo' ? 'Insumos' : `${insumo}s`);
+  const insumo = await q('  ¿Cómo le dicen a lo que se controla? singular', 'Artículo');
+  const insumos = await q('  …en plural', insumo === 'Artículo' ? 'Artículos' : `${insumo}s`);
   const deposito = await q('  ¿Y a los lugares donde se guarda? singular', 'Depósito');
   const depositos = await q('  …en plural', deposito === 'Depósito' ? 'Depósitos' : `${deposito}s`);
+  const sector = await q('  ¿Y a quienes reciben las salidas? (Sector, Departamento…) singular', 'Sector');
+  const sectores = await q('  …en plural', sector === 'Sector' ? 'Sectores' : `${sector}s`);
 
   rl.close();
   return {
@@ -116,8 +125,10 @@ async function preguntar() {
     regional: { pais },
     tema: { primario, acento },
     firebase,
+    controlValores,
     modulos,
     textos: {
+      sector: { singular: sector, plural: sectores, genero: /a$/i.test(sector) ? 'f' : 'm' },
       insumo: { singular: insumo, plural: insumos, genero: /a$/i.test(insumo) ? 'f' : 'm' },
       deposito: { singular: deposito, plural: depositos, genero: /a$/i.test(deposito) ? 'f' : 'm' },
     },
@@ -136,6 +147,9 @@ window.APP_CONFIG = {
 
   // Proyecto de Firebase PROPIO de esta empresa (su base de datos)
   firebase: ${bloque(d.firebase)},
+
+  // false = solo stock físico (cantidades). true = además precios, costos y compras.
+  controlValores: ${d.controlValores === true},
 
   regional: ${bloque(d.regional || { pais: 'PY' })},
 

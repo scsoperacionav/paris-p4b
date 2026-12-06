@@ -43,6 +43,8 @@ async function resetInsumosYStock() {
   console.log('Empezando el borrado...');
   const insumosBorrados = await borrarColeccion('insumos');
   console.log(`- insumos: ${insumosBorrados} documentos borrados`);
+  const fotosBorradas = await borrarColeccion('insumosFoto');
+  console.log(`- insumosFoto: ${fotosBorradas} documentos borrados`);
   const stockBorrado = await borrarColeccion('stock');
   console.log(`- stock: ${stockBorrado} documentos borrados`);
 

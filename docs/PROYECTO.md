@@ -30,6 +30,12 @@ Es una SPA (single-page app) sin backend propio: todo el estado vive en Firebase
 
 Ver la sección "Estructura" del `README.md`. Lo propio de cada empresa vive en `config/`.
 
+> **Modo por defecto: solo stock físico** (`controlValores: false`). En ese
+> modo no existen precios ni costos: el stock entra por **Ingreso**
+> (producto + cantidad + origen) y sale por **Salida** (cantidad + sector que
+> recibe + persona). Compras, costo promedio y gasto (4.4 y partes de 4.6)
+> solo aplican con `controlValores: true`.
+
 ## 4. Módulos de la aplicación
 
 ### 4.1 Insumos
@@ -100,7 +106,8 @@ Los usuarios además tienen **depósitos asignados**: un Encargado típicamente 
 | Colección | Qué guarda | Mutabilidad |
 |---|---|---|
 | `usuarios` | Perfil de usuario (rol, depósitos asignados, activo/inactivo) | Editable |
-| `insumos` | Catálogo de insumos (nombre, categoría, stock, costo promedio) | Editable (stock vía transacciones) |
+| `insumos` | Catálogo de artículos (nombre, categoría, unidad, mínimo, `fotoMini`) | Editable |
+| `insumosFoto` | Foto grande de cada artículo (mismo ID), se carga solo al verla | Editable |
 | `categorias` | Categorías de insumos | Editable |
 | `depositos` | Depósitos/almacenes | Editable |
 | `sectores` | Sectores de consumo | Editable |
@@ -137,7 +144,7 @@ Las colecciones inmutables (`movimientos`, `facturasCompra`, `salidas`, `entrada
 
 ## 9. Versión actual
 
-- `APP_VERSION` en `js/app.js`: **2.0.0** (primera versión genérica multi-empresa).
+- `APP_VERSION` en `js/app.js`: **2.2.0** (artículos con foto; "Artículo" y "Origen" como nombres por defecto). Ver `VERSIONADO.md`.
 - Historial completo: `CHANGELOG.md`.
 
 ## 10. Aprendizajes y decisiones de diseño clave

@@ -1,5 +1,5 @@
 // Reglas de seguridad de Firestore — Control de Stock (versión genérica multi-empresa)
-// Corresponde a la versión de la app: v2.0.0 (ver CHANGELOG.md)
+// Corresponde a la versión de la app: v2.2.0 (ver CHANGELOG.md) — nuevo: insumosFoto
 //
 // Son LAS MISMAS para todas las empresas: cada empresa tiene su propio
 // proyecto de Firebase y se publican ahí (Firebase Console o
@@ -74,6 +74,12 @@ service cloud.firestore {
 
     // ---------- INSUMOS ----------
     match /insumos/{insumoId} {
+      allow read: if isSignedIn();
+      allow write: if isAdminOrSupervisor();
+    }
+
+    // ---------- FOTOS DE ARTÍCULOS (imagen grande; la miniatura vive en el insumo) ----------
+    match /insumosFoto/{insumoId} {
       allow read: if isSignedIn();
       allow write: if isAdminOrSupervisor();
     }

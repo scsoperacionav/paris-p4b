@@ -3,6 +3,40 @@
 Todas las versiones y qué cambió en cada una. El número de versión visible en
 el pie del menú lateral de la app corresponde a la última entrada de acá.
 
+## [2.2.0] - 2026-12-06 — Artículos con foto, "Origen" en lugar de "Proveedor"
+- Nombres por defecto: **"Artículo/Artículos"** (antes "Insumo") y
+  **"Origen/Orígenes"** (antes "Proveedor"), en menú, formularios, reportes y
+  PDFs. Las empresas que usen compras pueden volver a "Proveedor" con
+  `textos.proveedor` en su config. (Las colecciones de Firestore no cambian.)
+- **Foto del artículo**: se puede agregar, cambiar o quitar al crear/editar un
+  artículo, y también al dar de alta un artículo nuevo desde un **Ingreso**.
+  Se comprime en el navegador; la miniatura viaja con el artículo y la imagen
+  grande se guarda aparte (`insumosFoto`) y se carga solo al verla.
+- Listado de artículos con miniatura (clic para ampliar) y buscador.
+- En Ingreso y Salida, al elegir un artículo existente se ve su miniatura y
+  unidad, para no confundir productos parecidos.
+- Ingreso: si el mismo artículo nuevo aparece en dos líneas, se crea una sola vez.
+- `firestore.rules`: nueva colección `insumosFoto` → **volver a publicar las reglas**.
+- Nuevo archivo `VERSION` y guía `docs/VERSIONADO.md`.
+
+## [2.1.0] - 2026-12-06 — solo stock físico por defecto
+- Nueva opción `controlValores` (por defecto `false`): el sistema controla
+  **solo cantidades**. Desaparecen precios, costos, gastos y el módulo Compras.
+  Con `true` vuelve todo lo de valores tal como estaba.
+- **Ingreso** de stock (antes "Entrada manual"): depósito, fecha, **origen**
+  (del catálogo de proveedores u "Otro" a mano), documento/referencia y
+  observación. El origen y el documento quedan guardados en cada movimiento.
+- **Salida**: "Sector que recibe" y "Entregado a" (persona); el comprobante
+  PDF dice "Entregado a" y "Firma de quien recibe".
+- Movimientos e Historial: nueva columna **Origen / Entregado a** (con
+  buscador); la columna Gasto solo aparece con control de valores.
+- Reportes: **Salidas por sector** (cantidad entregada por sector y producto,
+  sin contar salidas anuladas) cuando no hay control de valores.
+- Opciones nuevas: `movimientos.origenObligatorioEnIngreso` y
+  `movimientos.personaObligatoriaEnSalida`.
+- `tools/nueva-empresa.mjs` pregunta si la empresa controla valores y cómo
+  llama a los sectores (ej. "Departamento").
+
 ## [2.0.0] - 2026-12-06 — versión genérica multi-empresa
 - **El proyecto pasa a ser una plantilla reutilizable**: un repo y un proyecto
   de Firebase por empresa, con todo lo propio de cada una en `config/`.

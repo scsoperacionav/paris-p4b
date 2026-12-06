@@ -45,6 +45,17 @@ window.APP_CONFIG = {
   },
 
   // --------------------------------------------------------------------------
+  // Control de valores
+  //   false (por defecto) → SOLO STOCK FÍSICO: se controlan cantidades.
+  //                          Ingreso = producto + cantidad + origen.
+  //                          Salida  = producto + cantidad + a quién / qué sector.
+  //                          No hay precios, costos, gastos ni módulo Compras.
+  //   true                → además: compras con factura, costo promedio
+  //                          ponderado, gasto por sector y costo de activos.
+  // --------------------------------------------------------------------------
+  controlValores: false,
+
+  // --------------------------------------------------------------------------
   // Regional: país, moneda, formatos.
   // Con poner "pais" alcanza: el resto sale de un preset (PY, AR, UY, BR, CL,
   // BO, PE, CO, MX, US). Cualquier campo que pongas acá pisa al preset.
@@ -70,9 +81,9 @@ window.APP_CONFIG = {
   // Módulos habilitados. Lo que pongas en false desaparece del menú.
   // --------------------------------------------------------------------------
   modulos: {
-    compras: true,            // facturas de compra (entradas con costo)
-    proveedores: true,        // obligatorio si compras = true
-    sectores: true,           // a quién se le entrega cada salida (gasto por sector)
+    compras: false,           // facturas de compra con precio — solo con controlValores: true
+    proveedores: true,        // catálogo de ORÍGENES de los ingresos (obligatorio si compras = true)
+    sectores: true,           // a qué sector/departamento se entrega cada salida
     reportes: true,
     tomaInventario: true,
     ajusteInventario: true,
@@ -83,10 +94,12 @@ window.APP_CONFIG = {
   // Movimientos
   // --------------------------------------------------------------------------
   movimientos: {
-    // Permite cargar entradas de stock sin factura (desde "Movimientos").
-    // Si lo dejás sin definir: se activa solo cuando el módulo compras está apagado.
-    // entradaManual: false,
-    sectorObligatorioEnSalida: true,   // se ignora si modulos.sectores = false
+    // Botón "+ Ingreso" en Movimientos (producto + cantidad + origen, sin factura).
+    // Si lo dejás sin definir: se activa siempre que Compras esté apagado.
+    // entradaManual: true,
+    origenObligatorioEnIngreso: false,  // exigir que se indique el origen de cada ingreso
+    sectorObligatorioEnSalida: true,    // se ignora si modulos.sectores = false
+    personaObligatoriaEnSalida: false,  // exigir el nombre de quien recibe
     permitirStockNegativo: false,
   },
 
@@ -96,14 +109,16 @@ window.APP_CONFIG = {
   // "Depósitos". Solo cambia lo que se MUESTRA, no la base de datos.
   // --------------------------------------------------------------------------
   textos: {
-    insumo:    { singular: 'Insumo',    plural: 'Insumos',     genero: 'm' },
+    insumo:    { singular: 'Artículo',  plural: 'Artículos',   genero: 'm' },
     deposito:  { singular: 'Depósito',  plural: 'Depósitos',   genero: 'm' },
     sector:    { singular: 'Sector',    plural: 'Sectores',    genero: 'm' },
-    proveedor: { singular: 'Proveedor', plural: 'Proveedores', genero: 'm' },
+    proveedor: { singular: 'Origen',    plural: 'Orígenes',    genero: 'm' },   // de dónde vienen los ingresos
     activo:    { singular: 'Activo',    plural: 'Activos',     genero: 'm' },
-    // Ejemplo alternativo:
+    // Ejemplos alternativos:
+    // sector:   { singular: 'Departamento', plural: 'Departamentos', genero: 'm' },
+    // proveedor:{ singular: 'Proveedor', plural: 'Proveedores', genero: 'm' },  // si usa compras
     // deposito: { singular: 'Almacén', plural: 'Almacenes', genero: 'm' },
-    // insumo:   { singular: 'Mercadería', plural: 'Mercaderías', genero: 'f' },
+    // insumo:   { singular: 'Insumo', plural: 'Insumos', genero: 'm' },
   },
 
   // --------------------------------------------------------------------------
@@ -136,7 +151,7 @@ window.APP_CONFIG = {
       fila:    { habilitado: true, singular: 'Fila',    plural: 'Filas',    genero: 'f', ejemplo: 'Ej: Fila 3' },
       columna: { habilitado: true, singular: 'Columna', plural: 'Columnas', genero: 'f', ejemplo: 'Ej: Columna 2' },
     },
-    mostrarCostoEnFormulario: true,
+    mostrarCostoEnFormulario: true,   // solo aplica con controlValores: true
   },
 
   // --------------------------------------------------------------------------

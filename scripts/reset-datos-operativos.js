@@ -24,7 +24,7 @@
 const INCLUIR_ACTIVOS = false; // <-- poné true para borrar también activos y sus catálogos
 
 const COLECCIONES_A_BORRAR = [
-  "insumos", "categorias", "depositos", "sectores", "proveedores", "stock", "contadores",
+  "insumos", "insumosFoto", "categorias", "depositos", "sectores", "proveedores", "stock", "contadores",
   ...(INCLUIR_ACTIVOS ? ["activos", "activosCosto", "tiposActivo", "pisos", "racks", "filas", "columnas"] : []),
 ];
 

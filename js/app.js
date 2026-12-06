@@ -10,7 +10,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 
 // Versión de la app: se actualiza a mano en cada tanda de cambios que se sube.
 // Ver CHANGELOG.md para el detalle de qué cambió en cada versión.
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.2.0';
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -363,24 +363,139 @@ function CategoriasModal({ categorias, onClose }) {
 const UNIDADES_MEDIDA = CONFIG.insumos.unidadesMedida;
 const UNIDAD_POR_DEFECTO = CONFIG.insumos.unidadPorDefecto || UNIDADES_MEDIDA[0];
 
+// ---------------------------------------------------------------------------
+// Foto del artículo
+// Se guarda en DOS lugares, para que la app no se vuelva lenta con muchos
+// artículos (todos se cargan en tiempo real al entrar):
+//   insumos/{id}.fotoMini      → miniatura chica (~3 KB), viaja siempre
+//   insumosFoto/{id}.foto      → imagen grande (~40 KB), se pide solo al verla
+// Ambas comprimidas en el navegador (sin Firebase Storage).
+// ---------------------------------------------------------------------------
+
+const FOTO_ARTICULO_ANCHO = 700;
+const FOTO_ARTICULO_MINI = 120;
+
+async function prepararFotoArticulo(file) {
+  if (!file) return null;
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+    alert('Solo se aceptan imágenes PNG, JPG o WEBP.');
+    return null;
+  }
+  const [grande, mini] = await Promise.all([
+    redimensionarImagen(file, FOTO_ARTICULO_ANCHO),
+    redimensionarImagen(file, FOTO_ARTICULO_MINI),
+  ]);
+  return { grande, mini };
+}
+
+// Guarda (o borra, si foto === null) la foto de un artículo ya creado.
+async function guardarFotoArticulo(insumoId, foto) {
+  if (foto) {
+    await db.collection('insumosFoto').doc(insumoId).set({ foto: foto.grande });
+    await db.collection('insumos').doc(insumoId).update({ fotoMini: foto.mini });
+  } else {
+    await db.collection('insumosFoto').doc(insumoId).delete();
+    await db.collection('insumos').doc(insumoId).update({ fotoMini: '' });
+  }
+}
+
+function MiniaturaArticulo({ insumo, tamano = 36, onClick }) {
+  const estilo = { width: tamano, height: tamano, borderRadius: 6, flexShrink: 0 };
+  if (insumo && insumo.fotoMini) {
+    return (
+      <img
+        src={insumo.fotoMini} alt={insumo.nombre} onClick={onClick}
+        style={{ ...estilo, objectFit: 'cover', border: '1px solid var(--border)', cursor: onClick ? 'zoom-in' : 'default' }}
+      />
+    );
+  }
+  return <div style={{ ...estilo, background: '#F0F1F5' }} />;
+}
+
+function FotoArticuloModal({ insumo, onClose }) {
+  const [foto, setFoto] = useState(insumo.fotoMini || '');
+  useEffect(() => {
+    db.collection('insumosFoto').doc(insumo.id).get().then((snap) => {
+      if (snap.exists && snap.data().foto) setFoto(snap.data().foto);
+    }).catch(() => { /* nos quedamos con la miniatura */ });
+  }, [insumo.id]);
+  return (
+    <Modal title={insumo.nombre} onClose={onClose}>
+      <div style={{ textAlign: 'center' }}>
+        {foto ? <img src={foto} alt={insumo.nombre} style={{ maxWidth: '100%', maxHeight: '60vh', borderRadius: 8 }} /> : <EmptyState text="Sin foto." />}
+      </div>
+      <div className="modal-actions">
+        <button className="btn btn-primary" onClick={onClose}>Cerrar</button>
+      </div>
+    </Modal>
+  );
+}
+
+// Selector de foto reutilizable (formulario de artículo e ingreso)
+function SelectorFotoArticulo({ preview, onElegir, onQuitar, compacto }) {
+  const inputRef = useRef(null);
+  async function manejar(e) {
+    const foto = await prepararFotoArticulo(e.target.files[0]);
+    e.target.value = '';
+    if (foto) onElegir(foto);
+  }
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: compacto ? 4 : 0 }}>
+      {preview && <img src={preview} alt="Foto" style={{ width: compacto ? 32 : 90, height: compacto ? 32 : 90, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)' }} />}
+      <input ref={inputRef} type="file" accept="image/png, image/jpeg, image/webp" capture="environment" style={{ display: 'none' }} onChange={manejar} />
+      <button type="button" className="btn btn-outline" style={{ padding: compacto ? '3px 8px' : '6px 10px', fontSize: 12 }} onClick={() => inputRef.current.click()}>
+        {preview ? 'Cambiar foto' : (compacto ? '+ Foto' : 'Agregar foto')}
+      </button>
+      {preview && onQuitar && (
+        <button type="button" className="btn btn-danger" style={{ padding: compacto ? '3px 8px' : '6px 10px', fontSize: 12 }} onClick={onQuitar}>Quitar</button>
+      )}
+    </div>
+  );
+}
+
 function InsumoForm({ insumo, categorias, onClose }) {
   const [form, setForm] = useState(insumo || {
     nombre: '', categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: '', activo: true,
   });
+  // undefined = sin cambios · null = quitar · { grande, mini } = nueva foto
+  const [fotoNueva, setFotoNueva] = useState(undefined);
+  const [previewActual, setPreviewActual] = useState(insumo ? insumo.fotoMini || '' : '');
   const [guardando, setGuardando] = useState(false);
+  const [error, setError] = useState('');
   const categoriaSeleccionada = categorias.find((c) => c.id === form.categoriaId);
+
+  // Al editar, traemos la foto grande para mostrarla nítida
+  useEffect(() => {
+    if (!insumo || !insumo.fotoMini) return;
+    db.collection('insumosFoto').doc(insumo.id).get().then((snap) => {
+      if (snap.exists && snap.data().foto) setPreviewActual(snap.data().foto);
+    }).catch(() => {});
+  }, [insumo]);
+
+  const preview = fotoNueva === undefined ? previewActual : fotoNueva ? fotoNueva.grande : '';
 
   async function guardar(e) {
     e.preventDefault();
+    setError('');
     setGuardando(true);
-    const data = { ...form, stockMinimo: Number(form.stockMinimo) || 0 };
-    if (insumo) {
-      await db.collection('insumos').doc(insumo.id).update(data);
-    } else {
-      await db.collection('insumos').add(data);
+    try {
+      const { id, fotoMini, ...resto } = form;
+      const data = { ...resto, nombre: form.nombre.trim(), stockMinimo: Number(form.stockMinimo) || 0 };
+      let insumoId;
+      if (insumo) {
+        insumoId = insumo.id;
+        await db.collection('insumos').doc(insumoId).update(data);
+      } else {
+        const ref = db.collection('insumos').doc();
+        insumoId = ref.id;
+        await ref.set({ ...data, fotoMini: '' });
+      }
+      if (fotoNueva !== undefined) await guardarFotoArticulo(insumoId, fotoNueva);
+      onClose();
+    } catch (err) {
+      setError(err.message || 'No se pudo guardar.');
+      setGuardando(false);
     }
-    setGuardando(false);
-    onClose();
   }
 
   return (
@@ -389,6 +504,14 @@ function InsumoForm({ insumo, categorias, onClose }) {
         <div className="field">
           <label>Nombre</label>
           <input required value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} />
+        </div>
+        <div className="field">
+          <label>Foto (opcional)</label>
+          <SelectorFotoArticulo
+            preview={preview}
+            onElegir={(f) => setFotoNueva(f)}
+            onQuitar={() => setFotoNueva(null)}
+          />
         </div>
         <div className="field">
           <label>Categoría</label>
@@ -406,20 +529,23 @@ function InsumoForm({ insumo, categorias, onClose }) {
             </select>
           </div>
         )}
-        <div className="field">
-          <label>Unidad de medida</label>
-          <select value={form.unidadMedida} onChange={(e) => setForm({ ...form, unidadMedida: e.target.value })}>
-            {UNIDADES_MEDIDA.map((u) => <option key={u} value={u}>{u}</option>)}
-          </select>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <div className="field" style={{ flex: 1 }}>
+            <label>Unidad de medida</label>
+            <select value={form.unidadMedida} onChange={(e) => setForm({ ...form, unidadMedida: e.target.value })}>
+              {UNIDADES_MEDIDA.map((u) => <option key={u} value={u}>{u}</option>)}
+            </select>
+          </div>
+          <div className="field" style={{ flex: 1 }}>
+            <label>Stock mínimo (alerta)</label>
+            <input type="number" min="0" value={form.stockMinimo} onChange={(e) => setForm({ ...form, stockMinimo: e.target.value })} />
+          </div>
         </div>
         <div className="field">
-          <label>Stock mínimo (dispara la alerta)</label>
-          <input type="number" min="0" value={form.stockMinimo} onChange={(e) => setForm({ ...form, stockMinimo: e.target.value })} />
-        </div>
-        <div className="field">
-          <label>{L.s('proveedor')} (opcional)</label>
+          <label>{L.s('proveedor')} habitual (opcional)</label>
           <input value={form.proveedor} onChange={(e) => setForm({ ...form, proveedor: e.target.value })} />
         </div>
+        {error && <div className="error-text">{error}</div>}
         <div className="modal-actions">
           <button type="button" className="btn btn-outline" onClick={onClose}>Cancelar</button>
           <button className="btn btn-primary" disabled={guardando}>{guardando ? 'Guardando...' : 'Guardar'}</button>
@@ -432,17 +558,22 @@ function InsumoForm({ insumo, categorias, onClose }) {
 function InsumosView({ usuario, insumos, categorias }) {
   const [modalInsumo, setModalInsumo] = useState(null); // null | 'nuevo' | insumoObj
   const [modalCategorias, setModalCategorias] = useState(false);
+  const [verFoto, setVerFoto] = useState(null);
+  const [busqueda, setBusqueda] = useState('');
   const puedeEscribir = tienePermiso(usuario.rol, 'gestionarInsumos');
 
   async function eliminarInsumo(insumo) {
     if (!confirm(`¿Eliminar "${insumo.nombre}"? Esto no borra su historial de movimientos.`)) return;
     await db.collection('insumos').doc(insumo.id).delete();
+    db.collection('insumosFoto').doc(insumo.id).delete().catch(() => {});
   }
 
   function nombreCategoria(id) {
     const c = categorias.find((c) => c.id === id);
     return c ? c.nombre : '-';
   }
+
+  const visibles = insumos.filter((i) => !busqueda || i.nombre.toLowerCase().includes(busqueda.toLowerCase()));
 
   return (
     <div>
@@ -459,18 +590,25 @@ function InsumosView({ usuario, insumos, categorias }) {
         )}
       </div>
 
+      {insumos.length > 0 && (
+        <div className="filters-row">
+          <input placeholder={`Buscar ${L.sl('insumo')}...`} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+        </div>
+      )}
+
       <div className="table-wrap">
         {insumos.length === 0 ? <EmptyState text={L.ninguno('insumo')} /> : (
           <table>
             <thead>
               <tr>
-                <th>Nombre</th><th>Categoría</th><th>Subcategoría</th><th>Unidad</th><th>Mínimo</th>
+                <th></th><th>Nombre</th><th>Categoría</th><th>Subcategoría</th><th>Unidad</th><th>Mínimo</th>
                 {puedeEscribir && <th></th>}
               </tr>
             </thead>
             <tbody>
-              {insumos.map((i) => (
+              {visibles.map((i) => (
                 <tr key={i.id}>
+                  <td style={{ width: 48 }}><MiniaturaArticulo insumo={i} onClick={i.fotoMini ? () => setVerFoto(i) : undefined} /></td>
                   <td>{i.nombre}</td>
                   <td>{nombreCategoria(i.categoriaId)}</td>
                   <td>{i.subcategoria || '-'}</td>
@@ -496,6 +634,7 @@ function InsumosView({ usuario, insumos, categorias }) {
           onClose={() => setModalInsumo(null)}
         />
       )}
+      {verFoto && <FotoArticuloModal insumo={verFoto} onClose={() => setVerFoto(null)} />}
       {modalCategorias && <CategoriasModal categorias={categorias} onClose={() => setModalCategorias(false)} />}
     </div>
   );
@@ -637,7 +776,7 @@ function SectoresView({ usuario, sectores }) {
   const puedeEscribir = tienePermiso(usuario.rol, 'gestionarSectores');
 
   async function eliminar(s) {
-    if (!confirm(`¿Eliminar ${L.el('sector')} "${s.nombre}"? El historial de gastos se conserva.`)) return;
+    if (!confirm(`¿Eliminar ${L.el('sector')} "${s.nombre}"? El historial de salidas se conserva.`)) return;
     await db.collection('sectores').doc(s.id).delete();
   }
 
@@ -646,7 +785,7 @@ function SectoresView({ usuario, sectores }) {
       <div className="page-header">
         <div>
           <h1>{L.p('sector')}</h1>
-          <p>Áreas que consumen {L.pl('insumo')}, usadas para reportar el gasto de cada salida.</p>
+          <p>Áreas o departamentos que reciben {L.pl('insumo')} en cada salida.</p>
         </div>
         {puedeEscribir && <button className="btn btn-accent" onClick={() => setModal('nuevo')}>+ {L.nuevo('sector')}</button>}
       </div>
@@ -743,7 +882,7 @@ function ProveedoresView({ usuario, proveedores }) {
       <div className="page-header">
         <div>
           <h1>{L.p('proveedor')}</h1>
-          <p>Empresas a las que se les compran {L.pl('insumo')}.</p>
+          <p>{CONFIG.controlValores ? `Empresas a las que se les compran ${L.pl('insumo')}.` : `Orígenes de los ingresos de ${L.pl('insumo')} (proveedores, casa central, etc.).`}</p>
         </div>
         {puedeEscribir && <button className="btn btn-accent" onClick={() => setModal('nuevo')}>+ {L.nuevo('proveedor')}</button>}
       </div>
@@ -794,6 +933,7 @@ function ProveedoresView({ usuario, proveedores }) {
 async function registrarMovimiento({
   insumo, deposito, tipo, cantidad, motivo, usuario,
   precioUnitario, sector, esAjuste, movimientoOriginalId, proveedorId, facturaCompraId, solicitante, entradaId,
+  origen, referencia,
 }) {
   if (tipo === 'salida' && !esAjuste && !sector && CONFIG.movimientos.sectorObligatorio) {
     throw new Error(`Falta elegir ${L.el('sector')} para registrar una salida.`);
@@ -833,7 +973,7 @@ async function registrarMovimiento({
         throw new Error('La salida deja el stock en negativo. Revisá la cantidad.');
       }
       costoUnitarioMovimiento = costoPromedioActual;
-      if (!esAjuste) {
+      if (!esAjuste && CONFIG.controlValores) {
         gasto = Number((cantidad * costoPromedioActual).toFixed(2));
       }
     }
@@ -861,6 +1001,8 @@ async function registrarMovimiento({
       sectorNombre: sector ? sector.nombre : null,
       motivo: motivo || '',
       solicitante: solicitante || '',
+      origen: origen || '',
+      referencia: referencia || '',
       usuarioId: usuario.uid,
       usuarioNombre: usuario.nombre || usuario.email,
       fecha: firebase.firestore.FieldValue.serverTimestamp(),
@@ -999,7 +1141,7 @@ function RegistrarSalidaForm({ usuario, insumos, depositos, sectores, onClose })
           </div>
           {moduloActivo('sectores') && (
             <div className="field" style={{ flex: 1 }}>
-              <label>{L.s('sector')} que retira{CONFIG.movimientos.sectorObligatorio ? '' : ' (opcional)'}</label>
+              <label>{L.s('sector')} que recibe{CONFIG.movimientos.sectorObligatorio ? '' : ' (opcional)'}</label>
               <select required={CONFIG.movimientos.sectorObligatorio} value={cabecera.sectorId} onChange={(e) => setCabecera({ ...cabecera, sectorId: e.target.value })}>
                 <option value="">Seleccioná {L.un('sector')}</option>
                 {sectores.map((s) => <option key={s.id} value={s.id}>{s.nombre}</option>)}
@@ -1017,8 +1159,8 @@ function RegistrarSalidaForm({ usuario, insumos, depositos, sectores, onClose })
             <input value={cabecera.motivo} onChange={(e) => setCabecera({ ...cabecera, motivo: e.target.value })} placeholder="Ej: reposición semanal" />
           </div>
           <div className="field" style={{ flex: 1 }}>
-            <label>Solicitante (opcional)</label>
-            <input value={cabecera.solicitante} onChange={(e) => setCabecera({ ...cabecera, solicitante: e.target.value })} placeholder="Ej: Juan Pérez" />
+            <label>Entregado a{CONFIG.movimientos.personaObligatoriaEnSalida ? '' : ' (opcional)'}</label>
+            <input required={!!CONFIG.movimientos.personaObligatoriaEnSalida} value={cabecera.solicitante} onChange={(e) => setCabecera({ ...cabecera, solicitante: e.target.value })} placeholder="Nombre de quien recibe" />
           </div>
         </div>
 
@@ -1052,6 +1194,12 @@ function RegistrarSalidaForm({ usuario, insumos, depositos, sectores, onClose })
                     />
                     {l.insumoTexto.trim() && !existe && (
                       <div className="hint" style={{ color: 'var(--danger)' }}>No existe en el catálogo.</div>
+                    )}
+                    {existe && (
+                      <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                        <MiniaturaArticulo insumo={insumoPorNombre(l.insumoTexto)} tamano={28} />
+                        Unidad: {insumoPorNombre(l.insumoTexto).unidadMedida}
+                      </div>
                     )}
                   </td>
                   <td className="col-cantidad">
@@ -1088,7 +1236,7 @@ function SalidaDetalleModal({ salida, onClose }) {
       {(salida.motivo || salida.solicitante) && (
         <div className="filters-row" style={{ marginBottom: 14 }}>
           {salida.motivo && <div style={{ fontSize: 13.5 }}><strong>Motivo:</strong> {salida.motivo}</div>}
-          {salida.solicitante && <div style={{ fontSize: 13.5 }}><strong>Solicitante:</strong> {salida.solicitante}</div>}
+          {salida.solicitante && <div style={{ fontSize: 13.5 }}><strong>Entregado a:</strong> {salida.solicitante}</div>}
         </div>
       )}
       <div className="table-wrap">
@@ -1126,7 +1274,7 @@ function exportarSalidaPDF(salida, configuracion) {
     y += 5;
   }
   if (salida.solicitante) {
-    doc.text(`Solicitante: ${salida.solicitante}`, 14, y);
+    doc.text(`Entregado a: ${salida.solicitante}`, 14, y);
     y += 5;
   }
   y += 4;
@@ -1142,7 +1290,7 @@ function exportarSalidaPDF(salida, configuracion) {
   const finalY = doc.lastAutoTable.finalY + 26;
   doc.setFontSize(10);
   doc.line(14, finalY, 110, finalY);
-  doc.text('Firma de conformidad', 14, finalY + 5);
+  doc.text('Firma de quien recibe', 14, finalY + 5);
   doc.setFontSize(9);
   doc.text(salida.solicitante || salida.sectorNombre || '', 14, finalY + 11);
 
@@ -1166,7 +1314,7 @@ function SalidasRegistradasTabla({ usuario, configuracion }) {
     <div className="table-wrap">
       {visibles.length === 0 ? <EmptyState text="No hay salidas registradas todavía." /> : (
         <table>
-          <thead><tr><th>Fecha</th><th>{L.s('deposito')}</th>{conSectores && <th>{L.s('sector')}</th>}<th>Ítems</th><th>Motivo</th><th>Solicitante</th><th>Registrado por</th><th></th></tr></thead>
+          <thead><tr><th>Fecha</th><th>{L.s('deposito')}</th>{conSectores && <th>{L.s('sector')}</th>}<th>Ítems</th><th>Motivo</th><th>Entregado a</th><th>Registrado por</th><th></th></tr></thead>
           <tbody>
             {visibles.map((s) => (
               <tr key={s.id}>
@@ -1192,18 +1340,26 @@ function SalidasRegistradasTabla({ usuario, configuracion }) {
 }
 
 // ---------------------------------------------------------------------------
-// Entrada manual de stock (sin factura). Se habilita por empresa con
-// CONFIG.movimientos.entradaManual — por defecto, solo cuando el módulo
-// "compras" está apagado (si no, ¿por dónde entraría el stock?).
+// Ingreso de stock (sin factura): producto, cantidad y ORIGEN.
+// Es la forma normal de entrada cuando la empresa controla solo stock físico
+// (CONFIG.controlValores = false). Se habilita con CONFIG.movimientos.entradaManual
+// — por defecto, siempre que el módulo "compras" esté apagado.
 // Mismo patrón cabecera ("entradas") + detalle (un movimiento por línea).
 // ---------------------------------------------------------------------------
 
-function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
+// "Origen" de un ingreso: si la empresa usa el catálogo de proveedores, se
+// elige de la lista (o "Otro" y se escribe); si no, es texto libre.
+const ORIGEN_OTRO = '__otro__';
+
+function RegistrarEntradaForm({ usuario, insumos, depositos, proveedores, onClose }) {
   const depositosOperables = depositos.filter((d) => puedeOperarDeposito(usuario, d.id));
+  const conProveedores = moduloActivo('proveedores') && proveedores.length > 0;
+  const conValores = !!CONFIG.controlValores;
   const [cabecera, setCabecera] = useState({
-    depositoId: depositosOperables[0]?.id || '', fecha: hoyISO(), motivo: '', origen: '',
+    depositoId: depositosOperables[0]?.id || '', fecha: hoyISO(),
+    origenId: '', origenTexto: '', referencia: '', motivo: '',
   });
-  const [lineas, setLineas] = useState([{ key: nuevaClave(), insumoTexto: '', cantidad: '', precioUnitario: '' }]);
+  const [lineas, setLineas] = useState([{ key: nuevaClave(), insumoTexto: '', cantidad: '', precioUnitario: '', foto: null }]);
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
   const puedeCrearInsumos = tienePermiso(usuario.rol, 'gestionarInsumos');
@@ -1212,7 +1368,7 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
     setLineas((ls) => ls.map((l) => (l.key === key ? { ...l, [campo]: valor } : l)));
   }
   function agregarLinea() {
-    setLineas((ls) => [...ls, { key: nuevaClave(), insumoTexto: '', cantidad: '', precioUnitario: '' }]);
+    setLineas((ls) => [...ls, { key: nuevaClave(), insumoTexto: '', cantidad: '', precioUnitario: '', foto: null }]);
   }
   function quitarLinea(key) {
     setLineas((ls) => (ls.length > 1 ? ls.filter((l) => l.key !== key) : ls));
@@ -1222,11 +1378,25 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
     return insumos.find((i) => i.nombre.trim().toLowerCase() === t);
   }
 
+  // Resuelve el origen elegido a { texto, proveedorId }
+  function origenElegido() {
+    if (conProveedores && cabecera.origenId && cabecera.origenId !== ORIGEN_OTRO) {
+      const p = proveedores.find((x) => x.id === cabecera.origenId);
+      return { texto: p ? p.nombre : '', proveedorId: p ? p.id : null };
+    }
+    return { texto: cabecera.origenTexto.trim(), proveedorId: null };
+  }
+
   async function guardar(e) {
     e.preventDefault();
     setError('');
     const deposito = depositos.find((d) => d.id === cabecera.depositoId);
     if (!deposito) { setError(`Elegí ${L.un('deposito')}.`); return; }
+    const origen = origenElegido();
+    if (CONFIG.movimientos.origenObligatorioEnIngreso && !origen.texto) {
+      setError('Indicá el origen del ingreso.');
+      return;
+    }
 
     const lineasValidas = lineas.filter((l) => l.insumoTexto.trim() && Number(l.cantidad) > 0);
     if (lineasValidas.length === 0) {
@@ -1243,49 +1413,56 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
     try {
       const entradaRef = db.collection('entradas').doc();
       const detalleGuardado = [];
-      const motivo = cabecera.motivo || 'Entrada manual de stock';
+      const motivo = cabecera.motivo.trim() || 'Ingreso de stock';
+      const creadosEnEsteIngreso = {}; // por si el mismo artículo nuevo aparece en dos líneas
 
       for (const linea of lineasValidas) {
-        let insumo = insumoPorNombre(linea.insumoTexto);
+        let insumo = insumoPorNombre(linea.insumoTexto) || creadosEnEsteIngreso[linea.insumoTexto.trim().toLowerCase()];
         if (!insumo) {
           const nuevoRef = await db.collection('insumos').add({
             nombre: linea.insumoTexto.trim(),
-            categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: '', activo: true,
+            categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: origen.texto, activo: true,
+            fotoMini: '',
           });
           insumo = { id: nuevoRef.id, nombre: linea.insumoTexto.trim() };
+          creadosEnEsteIngreso[linea.insumoTexto.trim().toLowerCase()] = insumo;
+          if (linea.foto) await guardarFotoArticulo(nuevoRef.id, linea.foto);
         }
         const cantidad = Number(linea.cantidad);
-        const precioUnitario = linea.precioUnitario === '' ? null : Number(linea.precioUnitario);
+        const precioUnitario = conValores && linea.precioUnitario !== '' ? Number(linea.precioUnitario) : null;
 
         await registrarMovimiento({
           insumo, deposito, tipo: 'entrada', cantidad, precioUnitario,
-          motivo: cabecera.origen ? `${motivo} - ${cabecera.origen}` : motivo,
-          usuario, entradaId: entradaRef.id,
+          motivo, origen: origen.texto, referencia: cabecera.referencia.trim(),
+          proveedorId: origen.proveedorId, usuario, entradaId: entradaRef.id,
         });
-        detalleGuardado.push({ insumoId: insumo.id, insumoNombre: insumo.nombre, cantidad, precioUnitario });
+        const linGuardada = { insumoId: insumo.id, insumoNombre: insumo.nombre, cantidad };
+        if (conValores) linGuardada.precioUnitario = precioUnitario;
+        detalleGuardado.push(linGuardada);
       }
 
       await entradaRef.set({
         depositoId: deposito.id, depositoNombre: deposito.nombre,
-        fecha: cabecera.fecha, motivo, origen: cabecera.origen,
+        fecha: cabecera.fecha, motivo,
+        origen: origen.texto, proveedorId: origen.proveedorId, referencia: cabecera.referencia.trim(),
         detalle: detalleGuardado,
         usuarioId: usuario.uid, usuarioNombre: usuario.nombre || usuario.email,
         fechaRegistro: firebase.firestore.FieldValue.serverTimestamp(),
       });
       onClose();
     } catch (err) {
-      setError(err.message || 'No se pudo registrar la entrada.');
+      setError(err.message || 'No se pudo registrar el ingreso.');
     } finally {
       setGuardando(false);
     }
   }
 
   return (
-    <Modal title="Registrar entrada" onClose={onClose} wide>
+    <Modal title="Registrar ingreso" onClose={onClose} wide>
       <form onSubmit={guardar}>
         <div style={{ display: 'flex', gap: 10 }}>
           <div className="field" style={{ flex: 1 }}>
-            <label>{L.s('deposito')}</label>
+            <label>{L.s('deposito')} donde ingresa</label>
             <select required value={cabecera.depositoId} onChange={(e) => setCabecera({ ...cabecera, depositoId: e.target.value })}>
               <option value="">Seleccioná {L.un('deposito')}</option>
               {depositosOperables.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
@@ -1298,13 +1475,31 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <div className="field" style={{ flex: 1 }}>
-            <label>Motivo (opcional)</label>
-            <input value={cabecera.motivo} onChange={(e) => setCabecera({ ...cabecera, motivo: e.target.value })} placeholder="Ej: reposición, devolución, donación" />
+            <label>Origen{CONFIG.movimientos.origenObligatorioEnIngreso ? '' : ' (opcional)'}</label>
+            {conProveedores ? (
+              <select value={cabecera.origenId} onChange={(e) => setCabecera({ ...cabecera, origenId: e.target.value })}>
+                <option value="">Seleccioná el origen</option>
+                {proveedores.map((p) => <option key={p.id} value={p.id}>{p.nombre}</option>)}
+                <option value={ORIGEN_OTRO}>Otro (escribir)…</option>
+              </select>
+            ) : null}
+            {(!conProveedores || cabecera.origenId === ORIGEN_OTRO) && (
+              <input
+                style={conProveedores ? { marginTop: 6 } : undefined}
+                value={cabecera.origenTexto}
+                onChange={(e) => setCabecera({ ...cabecera, origenTexto: e.target.value })}
+                placeholder="Ej: proveedor, casa central, devolución, donación"
+              />
+            )}
           </div>
           <div className="field" style={{ flex: 1 }}>
-            <label>Origen / referencia (opcional)</label>
-            <input value={cabecera.origen} onChange={(e) => setCabecera({ ...cabecera, origen: e.target.value })} placeholder="Ej: remito 123, casa central" />
+            <label>Documento / referencia (opcional)</label>
+            <input value={cabecera.referencia} onChange={(e) => setCabecera({ ...cabecera, referencia: e.target.value })} placeholder="Ej: remito 0012345, nota de envío" />
           </div>
+        </div>
+        <div className="field">
+          <label>Observación (opcional)</label>
+          <input value={cabecera.motivo} onChange={(e) => setCabecera({ ...cabecera, motivo: e.target.value })} placeholder="Ej: reposición mensual" />
         </div>
 
         <label style={{ fontSize: 12.5, fontWeight: 500, display: 'block', marginBottom: 6 }}>Detalle de {L.pl('insumo')}</label>
@@ -1317,13 +1512,13 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
               <th className="col-item">Ítem</th>
               <th>Descripción</th>
               <th className="col-cantidad">Cantidad</th>
-              <th className="col-precio">Costo unitario (opcional)</th>
+              {conValores && <th className="col-precio">Costo unitario (opcional)</th>}
               <th className="col-quitar"></th>
             </tr>
           </thead>
           <tbody>
             {lineas.map((l, idx) => {
-              const existe = !!insumoPorNombre(l.insumoTexto);
+              const insumo = insumoPorNombre(l.insumoTexto);
               return (
                 <tr key={l.key}>
                   <td className="col-item">{idx + 1}</td>
@@ -1334,18 +1529,35 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
                       value={l.insumoTexto}
                       onChange={(e) => actualizarLinea(l.key, 'insumoTexto', e.target.value)}
                     />
-                    {l.insumoTexto.trim() && !existe && (
-                      <div className="hint" style={puedeCrearInsumos ? undefined : { color: 'var(--danger)' }}>
-                        {puedeCrearInsumos ? `${L.s('insumo')} nuev${L.o('insumo')}: se va a crear en el catálogo.` : 'No existe en el catálogo.'}
+                    {l.insumoTexto.trim() && !insumo && (
+                      <React.Fragment>
+                        <div className="hint" style={puedeCrearInsumos ? undefined : { color: 'var(--danger)' }}>
+                          {puedeCrearInsumos ? `${L.s('insumo')} nuev${L.o('insumo')}: se va a crear en el catálogo.` : 'No existe en el catálogo.'}
+                        </div>
+                        {puedeCrearInsumos && (
+                          <SelectorFotoArticulo
+                            compacto
+                            preview={l.foto ? l.foto.mini : ''}
+                            onElegir={(f) => actualizarLinea(l.key, 'foto', f)}
+                            onQuitar={() => actualizarLinea(l.key, 'foto', null)}
+                          />
+                        )}
+                      </React.Fragment>
+                    )}
+                    {insumo && (
+                      <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
+                        <MiniaturaArticulo insumo={insumo} tamano={28} /> Unidad: {insumo.unidadMedida}
                       </div>
                     )}
                   </td>
                   <td className="col-cantidad">
                     <input type="number" min="0.01" step="0.01" value={l.cantidad} onChange={(e) => actualizarLinea(l.key, 'cantidad', e.target.value)} />
                   </td>
-                  <td className="col-precio">
-                    <input type="number" min="0" step={CONFIG.regional.pasoPrecio} value={l.precioUnitario} onChange={(e) => actualizarLinea(l.key, 'precioUnitario', e.target.value)} />
-                  </td>
+                  {conValores && (
+                    <td className="col-precio">
+                      <input type="number" min="0" step={CONFIG.regional.pasoPrecio} value={l.precioUnitario} onChange={(e) => actualizarLinea(l.key, 'precioUnitario', e.target.value)} />
+                    </td>
+                  )}
                   <td className="col-quitar">
                     <button type="button" className="btn btn-danger" style={{ padding: '5px 8px', fontSize: 12 }} onClick={() => quitarLinea(l.key)}>×</button>
                   </td>
@@ -1355,12 +1567,14 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
           </tbody>
         </table>
         <button type="button" className="btn btn-outline" style={{ marginBottom: 14 }} onClick={agregarLinea}>+ Agregar línea</button>
-        <div className="hint" style={{ marginBottom: 10 }}>Si cargás costo unitario, se recalcula el costo promedio ponderado. Si lo dejás vacío, el costo promedio no cambia.</div>
+        {conValores && (
+          <div className="hint" style={{ marginBottom: 10 }}>Si cargás costo unitario, se recalcula el costo promedio ponderado. Si lo dejás vacío, el costo promedio no cambia.</div>
+        )}
 
         {error && <div className="error-text">{error}</div>}
         <div className="modal-actions">
           <button type="button" className="btn btn-outline" onClick={onClose}>Cancelar</button>
-          <button className="btn btn-primary" disabled={guardando}>{guardando ? 'Guardando...' : 'Registrar entrada'}</button>
+          <button className="btn btn-primary" disabled={guardando}>{guardando ? 'Guardando...' : 'Registrar ingreso'}</button>
         </div>
       </form>
     </Modal>
@@ -1368,22 +1582,25 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, onClose }) {
 }
 
 function EntradaDetalleModal({ entrada, onClose }) {
+  const conValores = !!CONFIG.controlValores;
   return (
-    <Modal title={`Entrada - ${entrada.depositoNombre}`} onClose={onClose} wide>
+    <Modal title={`Ingreso - ${entrada.depositoNombre}`} onClose={onClose} wide>
       <div className="filters-row" style={{ marginBottom: 14 }}>
         <div><strong>{L.s('deposito')}:</strong> {entrada.depositoNombre}</div>
         <div><strong>Fecha:</strong> {entrada.fecha}</div>
-        {entrada.origen && <div><strong>Origen:</strong> {entrada.origen}</div>}
+        <div><strong>Origen:</strong> {entrada.origen || '-'}</div>
+        {entrada.referencia && <div><strong>Documento:</strong> {entrada.referencia}</div>}
       </div>
+      {entrada.motivo && <div style={{ marginBottom: 14, fontSize: 13.5 }}><strong>Observación:</strong> {entrada.motivo}</div>}
       <div className="table-wrap">
         <table>
-          <thead><tr><th>{L.s('insumo')}</th><th>Cantidad</th><th>Costo unitario</th></tr></thead>
+          <thead><tr><th>{L.s('insumo')}</th><th>Cantidad</th>{conValores && <th>Costo unitario</th>}</tr></thead>
           <tbody>
             {(entrada.detalle || []).map((d, idx) => (
               <tr key={idx}>
                 <td>{d.insumoNombre}</td>
                 <td className="qty">{d.cantidad}</td>
-                <td className="qty">{d.precioUnitario != null ? formatMoneda(d.precioUnitario) : '-'}</td>
+                {conValores && <td className="qty">{d.precioUnitario != null ? formatMoneda(d.precioUnitario) : '-'}</td>}
               </tr>
             ))}
           </tbody>
@@ -1410,17 +1627,18 @@ function EntradasRegistradasTabla({ usuario }) {
 
   return (
     <div className="table-wrap">
-      {visibles.length === 0 ? <EmptyState text="No hay entradas manuales registradas todavía." /> : (
+      {visibles.length === 0 ? <EmptyState text="No hay ingresos registrados todavía." /> : (
         <table>
-          <thead><tr><th>Fecha</th><th>{L.s('deposito')}</th><th>Ítems</th><th>Motivo</th><th>Origen</th><th>Registrado por</th><th></th></tr></thead>
+          <thead><tr><th>Fecha</th><th>{L.s('deposito')}</th><th>Origen</th><th>Documento</th><th>Ítems</th><th>Observación</th><th>Registrado por</th><th></th></tr></thead>
           <tbody>
             {visibles.map((e) => (
               <tr key={e.id}>
                 <td>{e.fecha}</td>
                 <td>{e.depositoNombre}</td>
+                <td>{e.origen || '-'}</td>
+                <td>{e.referencia || '-'}</td>
                 <td className="qty">{(e.detalle || []).length}</td>
                 <td>{e.motivo || '-'}</td>
-                <td>{e.origen || '-'}</td>
                 <td>{e.usuarioNombre}</td>
                 <td><button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVerEntrada(e)}>Ver</button></td>
               </tr>
@@ -1433,11 +1651,19 @@ function EntradasRegistradasTabla({ usuario }) {
   );
 }
 
-function MovimientosView({ usuario, insumos, depositos, sectores, configuracion }) {
+// Texto "origen / destino" de un movimiento: de dónde vino (ingreso) o a
+// quién se entregó (salida: sector + persona).
+function origenDestino(m) {
+  if (m.tipo === 'entrada') return [m.origen, m.referencia].filter(Boolean).join(' · ');
+  return [m.sectorNombre, m.solicitante].filter(Boolean).join(' · ');
+}
+
+function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, configuracion }) {
   const [modalSalida, setModalSalida] = useState(false);
   const [modalEntrada, setModalEntrada] = useState(false);
   const conSectores = moduloActivo('sectores');
   const conEntradaManual = !!CONFIG.movimientos.entradaManual;
+  const conValores = !!CONFIG.controlValores;
   const [tab, setTab] = useState('movimientos');
   const [movimientos, setMovimientos] = useState([]);
   const [filtros, setFiltros] = useState({
@@ -1464,7 +1690,7 @@ function MovimientosView({ usuario, insumos, depositos, sectores, configuracion 
     .filter((m) => !filtros.sectorId || m.sectorId === filtros.sectorId)
     .filter((m) => !filtros.usuario || (m.usuarioNombre || '').toLowerCase().includes(filtros.usuario.toLowerCase()))
     .filter((m) => !filtros.motivo || (m.motivo || '').toLowerCase().includes(filtros.motivo.toLowerCase()))
-    .filter((m) => !filtros.solicitante || (m.solicitante || '').toLowerCase().includes(filtros.solicitante.toLowerCase()));
+    .filter((m) => !filtros.solicitante || origenDestino(m).toLowerCase().includes(filtros.solicitante.toLowerCase()));
 
   const depositosVisiblesList = depositosVisibles(usuario, depositos);
 
@@ -1494,14 +1720,14 @@ function MovimientosView({ usuario, insumos, depositos, sectores, configuracion 
         <div>
           <h1>Movimientos</h1>
           <p>
-            Historial de stock y registro de {conEntradaManual ? 'entradas y salidas' : 'salidas'}.
+            Historial de stock y registro de {conEntradaManual ? 'ingresos y salidas' : 'salidas'}.
             {moduloActivo('compras') && ' Las entradas con factura se cargan desde "Compras".'}
           </p>
         </div>
         {puedeRegistrar && (
           <div style={{ display: 'flex', gap: 8 }}>
-            {conEntradaManual && <button className="btn btn-outline" onClick={() => setModalEntrada(true)}>+ Entrada</button>}
-            <button className="btn btn-accent" onClick={() => setModalSalida(true)}>+ Salida</button>
+            {conEntradaManual && <button className="btn btn-accent" onClick={() => setModalEntrada(true)}>+ Ingreso</button>}
+            <button className="btn btn-primary" onClick={() => setModalSalida(true)}>+ Salida</button>
           </div>
         )}
       </div>
@@ -1509,7 +1735,7 @@ function MovimientosView({ usuario, insumos, depositos, sectores, configuracion 
       <div className="tabs">
         <div className={`tab ${tab === 'movimientos' ? 'active' : ''}`} onClick={() => setTab('movimientos')}>Movimientos (línea por línea)</div>
         <div className={`tab ${tab === 'salidas' ? 'active' : ''}`} onClick={() => setTab('salidas')}>Salidas registradas</div>
-        {conEntradaManual && <div className={`tab ${tab === 'entradas' ? 'active' : ''}`} onClick={() => setTab('entradas')}>Entradas registradas</div>}
+        {conEntradaManual && <div className={`tab ${tab === 'entradas' ? 'active' : ''}`} onClick={() => setTab('entradas')}>Ingresos registrados</div>}
       </div>
 
       {tab === 'movimientos' && (
@@ -1517,7 +1743,7 @@ function MovimientosView({ usuario, insumos, depositos, sectores, configuracion 
           {movimientos.length === 0 ? <EmptyState text="No hay movimientos todavía." /> : (
             <table>
               <thead>
-                <tr><th>N°</th><th>Fecha</th><th>Tipo</th><th>{L.s('insumo')}</th><th>{L.s('deposito')}</th><th>Cantidad</th>{conSectores && <th>{L.s('sector')}</th>}<th>Gasto</th><th>Usuario</th><th>Motivo</th><th>Solicitante</th>{puedeAnular && <th></th>}</tr>
+                <tr><th>N°</th><th>Fecha</th><th>Tipo</th><th>{L.s('insumo')}</th><th>{L.s('deposito')}</th><th>Cantidad</th>{conSectores && <th>{L.s('sector')}</th>}<th>Origen / Entregado a</th>{conValores && <th>Gasto</th>}<th>Usuario</th><th>Motivo</th>{puedeAnular && <th></th>}</tr>
                 <tr className="filter-row">
                   <th></th>
                   <th></th>
@@ -1549,22 +1775,22 @@ function MovimientosView({ usuario, insumos, depositos, sectores, configuracion 
                       </select>
                     </th>
                   )}
-                  <th></th>
+                  <th>
+                    <input placeholder="Buscar..." value={filtros.solicitante} onChange={(e) => setFiltro('solicitante', e.target.value)} />
+                  </th>
+                  {conValores && <th></th>}
                   <th>
                     <input placeholder="Buscar..." value={filtros.usuario} onChange={(e) => setFiltro('usuario', e.target.value)} />
                   </th>
                   <th>
                     <input placeholder="Buscar..." value={filtros.motivo} onChange={(e) => setFiltro('motivo', e.target.value)} />
                   </th>
-                  <th>
-                    <input placeholder="Buscar..." value={filtros.solicitante} onChange={(e) => setFiltro('solicitante', e.target.value)} />
-                  </th>
                   {puedeAnular && <th></th>}
                 </tr>
               </thead>
               <tbody>
                 {visibles.length === 0 ? (
-                  <tr><td colSpan={11 + (puedeAnular ? 1 : 0) - (conSectores ? 0 : 1)}><EmptyState text="No hay movimientos que coincidan con los filtros." /></td></tr>
+                  <tr><td colSpan={10 + (puedeAnular ? 1 : 0) + (conValores ? 1 : 0) - (conSectores ? 0 : 1)}><EmptyState text="No hay movimientos que coincidan con los filtros." /></td></tr>
                 ) : visibles.map((m) => (
                   <tr key={m.id} style={idsAnulados.has(m.id) ? { opacity: 0.6 } : undefined}>
                     <td className="qty">{m.numero || '-'}</td>
@@ -1577,10 +1803,10 @@ function MovimientosView({ usuario, insumos, depositos, sectores, configuracion 
                     <td>{m.depositoNombre}</td>
                     <td className="qty">{m.cantidad}</td>
                     {conSectores && <td>{m.sectorNombre || '-'}</td>}
-                    <td className="qty">{m.gasto != null ? formatMoneda(m.gasto) : '-'}</td>
+                    <td>{(m.tipo === 'entrada' ? m.origen : m.solicitante) || '-'}</td>
+                    {conValores && <td className="qty">{m.gasto != null ? formatMoneda(m.gasto) : '-'}</td>}
                     <td>{m.usuarioNombre}</td>
                     <td>{m.motivo || '-'}{m.movimientoOriginalId ? ' (ajuste)' : ''}</td>
-                    <td>{m.solicitante || '-'}</td>
                     {puedeAnular && (
                       <td>
                         {!m.movimientoOriginalId && !idsAnulados.has(m.id) && (
@@ -1603,6 +1829,7 @@ function MovimientosView({ usuario, insumos, depositos, sectores, configuracion 
         <RegistrarEntradaForm
           usuario={usuario}
           insumos={insumos}
+          proveedores={proveedores}
           depositos={depositos.filter((d) => puedeOperarDeposito(usuario, d.id))}
           onClose={() => setModalEntrada(false)}
         />
@@ -2291,7 +2518,7 @@ function AjusteInventarioView({ usuario, insumos, depositos, stock }) {
       <div className="page-header">
         <div>
           <h1>Ajuste de Inventario</h1>
-          <p>Corregí el stock del sistema según lo contado físicamente. Genera un ajuste auditado, sin afectar el costo promedio.</p>
+          <p>Corregí el stock del sistema según lo contado físicamente. Genera un ajuste auditado{CONFIG.controlValores ? ', sin afectar el costo promedio' : ''}.</p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-outline" onClick={() => setModalRapido(true)}>Ajuste rápido</button>
@@ -3102,9 +3329,9 @@ function ResumenConfiguracion() {
     ['ID de empresa', CONFIG.empresa.id],
     ['Proyecto Firebase', CONFIG.firebase.projectId],
     ['País / formato', `${CONFIG.regional.pais} · ${CONFIG.regional.locale}`],
-    ['Moneda', `${CONFIG.regional.moneda.codigo} (${formatMoneda(1234567.891)})`],
+    ['Control de valores', CONFIG.controlValores ? `Sí — ${CONFIG.regional.moneda.codigo} (${formatMoneda(1234567.891)})` : 'No (solo cantidades)'],
     ['Identificador fiscal', CONFIG.regional.identificadorFiscal],
-    ['Entrada manual de stock', CONFIG.movimientos.entradaManual ? 'Sí' : 'No'],
+    ['Ingreso sin factura', CONFIG.movimientos.entradaManual ? 'Sí' : 'No'],
     ['Versión de la app', APP_VERSION],
   ];
   return (
@@ -3209,14 +3436,44 @@ function ReportesView({ usuario, insumos, depositos, sectores, stock, configurac
         [L.s('deposito')]: m.depositoNombre,
         [L.s('sector')]: m.sectorNombre || '',
         Cantidad: m.cantidad,
-        Gasto: m.gasto != null ? m.gasto : '',
+        'Origen / Entregado a': (m.tipo === 'entrada' ? m.origen : m.solicitante) || '',
+        ...(CONFIG.controlValores ? { Gasto: m.gasto != null ? m.gasto : '' } : {}),
         Usuario: m.usuarioNombre,
         Motivo: m.motivo || '',
-        Solicitante: m.solicitante || '',
       }));
   }, [movimientos, usuario, filtroDeposito, filtroInsumo, filtroSector, desde, hasta]);
 
   // Gasto agrupado por sector, solo salidas reales (no ajustes)
+  // Sin control de valores: cantidades entregadas por sector y producto
+  const filasSalidasPorSector = useMemo(() => {
+    const acumulado = {};
+    // Las salidas anuladas no cuentan (su anulación es un movimiento aparte)
+    const anulados = new Set(movimientos.filter((m) => m.movimientoOriginalId).map((m) => m.movimientoOriginalId));
+    movimientos
+      .filter((m) => m.tipo === 'salida' && !m.movimientoOriginalId && m.sectorId && !anulados.has(m.id))
+      .filter((m) => puedeVerDeposito(usuario, m.depositoId))
+      .filter((m) => !filtroDeposito || m.depositoId === filtroDeposito)
+      .filter((m) => !filtroSector || m.sectorId === filtroSector)
+      .filter((m) => {
+        if (!m.fecha || !m.fecha.toDate) return true;
+        const f = m.fecha.toDate();
+        if (desde && f < new Date(desde)) return false;
+        if (hasta && f > new Date(hasta + 'T23:59:59')) return false;
+        return true;
+      })
+      .forEach((m) => {
+        const clave = `${m.sectorId}|${m.insumoId}`;
+        if (!acumulado[clave]) {
+          const ins = insumos.find((i) => i.id === m.insumoId);
+          acumulado[clave] = { [L.s('sector')]: m.sectorNombre, [L.s('insumo')]: m.insumoNombre, Cantidad: 0, Unidad: ins ? ins.unidadMedida : '', Salidas: 0 };
+        }
+        acumulado[clave].Cantidad += Number(m.cantidad) || 0;
+        acumulado[clave].Salidas += 1;
+      });
+    return Object.values(acumulado).sort((a, b) =>
+      String(a[L.s('sector')]).localeCompare(String(b[L.s('sector')])) || b.Cantidad - a.Cantidad);
+  }, [movimientos, usuario, insumos, filtroDeposito, filtroSector, desde, hasta]);
+
   const filasGastoPorSector = useMemo(() => {
     const acumulado = {};
     movimientos
@@ -3244,13 +3501,18 @@ function ReportesView({ usuario, insumos, depositos, sectores, stock, configurac
   function datosSegunTab() {
     if (tab === 'stock') return filasStock;
     if (tab === 'historial') return filasHistorial;
-    return filasGastoPorSector;
+    return CONFIG.controlValores ? filasGastoPorSector : filasSalidasPorSector;
+  }
+
+  function tituloSegunTabId(id) {
+    if (id === 'gasto') return CONFIG.controlValores ? `Gasto por ${L.sl('sector')}` : `Salidas por ${L.sl('sector')}`;
+    return '';
   }
 
   function tituloSegunTab() {
     if (tab === 'stock') return 'Reporte de stock actual';
     if (tab === 'historial') return 'Historial de movimientos';
-    return `Gasto por ${L.sl('sector')}`;
+    return CONFIG.controlValores ? `Gasto por ${L.sl('sector')}` : `Salidas por ${L.sl('sector')}`;
   }
 
   function exportarExcel() {
@@ -3287,7 +3549,7 @@ function ReportesView({ usuario, insumos, depositos, sectores, stock, configurac
       <div className="page-header">
         <div>
           <h1>Reportes</h1>
-          <p>Stock actual, historial de movimientos{conSectores ? ` y gasto por ${L.sl('sector')}` : ''}.</p>
+          <p>Stock actual, historial de movimientos{conSectores ? ` y ${CONFIG.controlValores ? 'gasto' : 'salidas'} por ${L.sl('sector')}` : ''}.</p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn btn-outline" onClick={exportarExcel}>Exportar Excel</button>
@@ -3298,7 +3560,7 @@ function ReportesView({ usuario, insumos, depositos, sectores, stock, configurac
       <div className="tabs">
         <div className={`tab ${tab === 'stock' ? 'active' : ''}`} onClick={() => setTab('stock')}>Stock actual</div>
         <div className={`tab ${tab === 'historial' ? 'active' : ''}`} onClick={() => setTab('historial')}>Historial de movimientos</div>
-        {conSectores && <div className={`tab ${tab === 'gasto' ? 'active' : ''}`} onClick={() => setTab('gasto')}>Gasto por {L.sl('sector')}</div>}
+        {conSectores && <div className={`tab ${tab === 'gasto' ? 'active' : ''}`} onClick={() => setTab('gasto')}>{tituloSegunTabId('gasto')}</div>}
       </div>
 
       <div className="filters-row">
@@ -3375,22 +3637,40 @@ function ReportesView({ usuario, insumos, depositos, sectores, stock, configurac
         {tab === 'historial' && (
           filasHistorial.length === 0 ? <EmptyState text="No hay movimientos para este filtro." /> : (
             <table>
-              <thead><tr><th>N°</th><th>Fecha</th><th>Tipo</th><th>{L.s('insumo')}</th><th>{L.s('deposito')}</th><th>{L.s('sector')}</th><th>Cantidad</th><th>Gasto</th><th>Usuario</th><th>Motivo</th><th>Solicitante</th></tr></thead>
+              <thead><tr><th>N°</th><th>Fecha</th><th>Tipo</th><th>{L.s('insumo')}</th><th>{L.s('deposito')}</th><th>{L.s('sector')}</th><th>Cantidad</th><th>Origen / Entregado a</th>{CONFIG.controlValores && <th>Gasto</th>}<th>Usuario</th><th>Motivo</th></tr></thead>
               <tbody>
                 {filasHistorial.map((f, idx) => (
                   <tr key={idx}>
                     <td className="qty">{f.Numero || '-'}</td>
                     <td>{f.Fecha}</td><td>{f.Tipo}</td><td>{f[L.s('insumo')]}</td><td>{f[L.s('deposito')]}</td><td>{f[L.s('sector')] || '-'}</td>
                     <td className="qty">{f.Cantidad}</td>
-                    <td className="qty">{f.Gasto !== '' ? formatMoneda(f.Gasto) : '-'}</td>
-                    <td>{f.Usuario}</td><td>{f.Motivo || '-'}</td><td>{f.Solicitante || '-'}</td>
+                    <td>{f['Origen / Entregado a'] || '-'}</td>
+                    {CONFIG.controlValores && <td className="qty">{f.Gasto !== '' ? formatMoneda(f.Gasto) : '-'}</td>}
+                    <td>{f.Usuario}</td><td>{f.Motivo || '-'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           )
         )}
-        {tab === 'gasto' && (
+        {tab === 'gasto' && !CONFIG.controlValores && (
+          filasSalidasPorSector.length === 0 ? <EmptyState text="No hay salidas para este filtro." /> : (
+            <table>
+              <thead><tr><th>{L.s('sector')}</th><th>{L.s('insumo')}</th><th>Cantidad entregada</th><th>Salidas</th></tr></thead>
+              <tbody>
+                {filasSalidasPorSector.map((f, idx) => (
+                  <tr key={idx}>
+                    <td>{f[L.s('sector')]}</td>
+                    <td>{f[L.s('insumo')]}</td>
+                    <td className="qty">{f.Cantidad} {f.Unidad}</td>
+                    <td className="qty">{f.Salidas}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )
+        )}
+        {tab === 'gasto' && CONFIG.controlValores && (
           filasGastoPorSector.length === 0 ? <EmptyState text="No hay gasto registrado para este filtro." /> : (
             <table>
               <thead><tr><th>{L.s('sector')}</th><th>Movimientos</th><th>Gasto total</th></tr></thead>

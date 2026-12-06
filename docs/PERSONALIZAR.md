@@ -24,6 +24,18 @@ Obligatorios: `apiKey`, `authDomain`, `projectId`, `appId`.
 > la seguridad la dan `firestore.rules` y Authentication. Igual, conviene
 > restringir la API key por dominio en Google Cloud Console → Credenciales.
 
+## `controlValores`
+
+| Valor | Comportamiento |
+|---|---|
+| `false` (**default**) | **Solo stock físico.** Se controlan cantidades. **Ingreso** = producto + cantidad + origen (+ documento opcional). **Salida** = producto + cantidad + sector/departamento que recibe + persona. No aparecen precios, costos, gastos ni el módulo Compras. El reporte por sector muestra **cantidades entregadas**. |
+| `true` | Además: Compras con factura y precio, costo promedio ponderado, gasto por salida, reporte "Gasto por sector" y costo de activos. |
+
+Con `false`, el origen del ingreso se elige del catálogo de **Proveedores**
+(si el módulo está activo y hay alguno cargado) o se escribe a mano.
+Conviene renombrarlo si "proveedor" no encaja, por ejemplo:
+`textos.proveedor: { singular: 'Origen', plural: 'Orígenes', genero: 'm' }`.
+
 ## `regional`
 Con `pais` alcanza; el resto sale de un preset y se puede pisar campo por campo.
 
@@ -55,6 +67,7 @@ regional: { pais: 'PY', moneda: { codigo: 'USD', simbolo: 'US$', decimales: 2 } 
 y no se consulta en Firestore.
 
 Reglas automáticas:
+- `compras` solo funciona con `controlValores: true` (si no, se apaga).
 - `compras: true` fuerza `proveedores: true`.
 - Con `compras: false` se habilita la **entrada manual** de stock (ver abajo),
   si no, no habría forma de ingresar mercadería.
@@ -66,15 +79,18 @@ Reglas automáticas:
 
 | Campo | Default | Uso |
 |---|---|---|
-| `entradaManual` | `!modulos.compras` | Botón "+ Entrada" en Movimientos (entradas sin factura, costo opcional). |
+| `entradaManual` | `!modulos.compras` | Botón "+ Ingreso" en Movimientos (producto + cantidad + origen, sin factura). |
+| `origenObligatorioEnIngreso` | `false` | Exige indicar el origen de cada ingreso. |
 | `sectorObligatorioEnSalida` | `true` | Si es `false`, el sector es opcional en las salidas. |
+| `personaObligatoriaEnSalida` | `false` | Exige el nombre de quien recibe en cada salida. |
 | `permitirStockNegativo` | `false` | Permite salidas que dejan stock negativo. |
 
 ## `textos`
 Cómo llama la empresa a cada cosa. Solo cambia lo que se **muestra**; las
 colecciones de Firestore siempre se llaman igual (`insumos`, `depositos`…).
 
-Claves: `insumo`, `deposito`, `sector`, `proveedor`, `activo`, `categoria`,
+Claves: `insumo` (default **Artículo**), `deposito` (Depósito), `sector` (Sector),
+`proveedor` (default **Origen**), `activo` (Activo), `categoria` (Categoría),
 cada una con `{ singular, plural, genero: 'm' | 'f' }`. El género se usa para
 "Nuevo/Nueva", "Todos los/Todas las", etc.
 
