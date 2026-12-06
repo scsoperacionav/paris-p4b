@@ -35,7 +35,7 @@ const MODULOS = [
   ['reportes', 'Reportes (Excel/PDF)'],
   ['tomaInventario', 'Toma de inventario (planilla PDF)'],
   ['ajusteInventario', 'Ajuste de inventario'],
-  ['activos', 'Activos con QR y ficha pública'],
+  ['ubicaciones', 'Ubicaciones físicas de artículos (rack/fila/columna) con etiqueta QR'],
 ];
 
 const args = argv.slice(2);
@@ -158,7 +158,7 @@ window.APP_CONFIG = {
   modulos: ${bloque(d.modulos || {})},
 
   textos: ${bloque(d.textos || {})},
-${d.movimientos ? `\n  movimientos: ${bloque(d.movimientos)},\n` : ''}${d.insumos ? `\n  insumos: ${bloque(d.insumos)},\n` : ''}${d.activos ? `\n  activos: ${bloque(d.activos)},\n` : ''}${d.roles ? `\n  roles: ${bloque(d.roles)},\n` : ''}};
+${d.movimientos ? `\n  movimientos: ${bloque(d.movimientos)},\n` : ''}${d.insumos ? `\n  insumos: ${bloque(d.insumos)},\n` : ''}${d.ubicaciones ? `\n  ubicaciones: ${bloque(d.ubicaciones)},\n` : ''}${d.roles ? `\n  roles: ${bloque(d.roles)},\n` : ''}};
 `;
 }
 
@@ -167,8 +167,8 @@ function generarManifest(d) {
   return JSON.stringify({
     name: `Fichas — ${d.empresa.nombreCorto || d.empresa.nombre}`,
     short_name: d.empresa.nombreCorto || d.empresa.nombre,
-    description: `Escaneo de QR y ficha de bienes de ${d.empresa.nombre}`,
-    start_url: '../activo.html',
+    description: `Etiquetas QR de ubicación de artículos de ${d.empresa.nombre}`,
+    start_url: '../ubicacion.html',
     scope: '../',
     display: 'standalone',
     background_color: color,

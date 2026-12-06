@@ -22,8 +22,8 @@ lateral y en **Configuración → Configuración técnica**).
 3. Commit y etiqueta:
    ```bash
    git add .
-   git commit -m "v2.2.0 - Artículos con foto, Origen"
-   git tag v2.2.0
+   git commit -m "v2.3.0 - Ubicaciones de artículos"
+   git tag v2.3.0
    git push && git push --tags
    ```
 4. (Opcional) En GitHub → **Releases → Draft a new release** → elegir la
@@ -53,4 +53,4 @@ Conviene llevar una tabla simple de qué versión tiene cada empresa:
 
 | Empresa | Repo | Proyecto Firebase | Versión | Reglas publicadas |
 |---|---|---|---|---|
-| Paris | paris-p4b | paris-p4b | 2.2.0 | 2.2.0 |
+| Paris | paris-p4b | paris-p4b | 2.3.0 | 2.3.0 |

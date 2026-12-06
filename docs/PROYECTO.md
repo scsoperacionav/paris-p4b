@@ -13,7 +13,7 @@ puede renombrarlos en pantalla.
 Aplicación web para que el área de operaciones de una empresa administre:
 
 - **Insumos**: productos consumibles (stock que entra por compra y sale por consumo/uso), con control de cantidades, costo promedio ponderado y movimientos históricos.
-- **Activos**: bienes físicos individuales o agrupados (muebles, sillas, cortinas, etc.) que se ubican físicamente en el depósito (Piso → Rack → Fila → Columna) y se identifican con una ficha pública accesible por código QR.
+- **Ubicaciones**: dónde está guardado físicamente cada artículo (Depósito → Piso → Rack → Fila → Columna), con etiqueta QR y ficha pública.
 
 Es una SPA (single-page app) sin backend propio: todo el estado vive en Firebase (Firestore + Authentication) y el front es HTML/JS plano servido como sitio estático en GitHub Pages.
 
@@ -72,18 +72,14 @@ Ver la sección "Estructura" del `README.md`. Lo propio de cada empresa vive en 
   - **Ajuste rápido**: corrección puntual de un solo insumo.
 - Los ajustes quedan registrados como movimientos inmutables, trazables en el historial.
 
-### 4.8 Activos (módulo de bienes físicos)
-- Catálogos dinámicos de ubicación: **Tipos de activo, Pisos, Racks, Filas, Columnas** (se crean antes de poder asignarlos a un activo, evita errores de tipeo).
-- **Alta de Activo**: nombre, tipo, cantidad (puede ser un grupo, ej. "3 sillas"), foto (comprimida y guardada como base64 en el documento), ubicación jerárquica (Piso × Rack × Fila × Columna), fecha de ingreso, descripción, y **costo** (guardado aparte, ver 4.8.1).
-- Cada activo tiene un **código secuencial** (`ACT-00001`, `ACT-00002`, ...) generado con un contador atómico en Firestore.
-- **Código QR**: se genera automáticamente por activo y apunta a `activo.html?id=<id>` (página pública).
-- **Ficha pública (`activo.html`)**: sin login, cualquiera que escanea el QR ve nombre, código, tipo, cantidad, estado, fecha de ingreso, ubicación completa, foto y descripción. Pensada como PWA instalable (ícono + manifest) para que el personal la tenga como app rápida en el celular.
-- **Exportación PDF**:
-  - Ficha individual de un activo (con foto a proporción correcta, no deformada).
-  - Plancha de códigos QR para imprimir y pegar en los activos.
-
-#### 4.8.1 Separación del costo (dato sensible)
-La colección `activos` es de **lectura pública** (necesaria para que el QR funcione sin login), por lo que el costo/valor del activo **no se guarda ahí**. Se guarda en una colección separada, `activosCosto`, con reglas de lectura restringidas a roles autorizados. Al editar un activo, la app hace un fetch adicional a `activosCosto/{id}` para precargar el campo costo en el formulario.
+### 4.8 Ubicaciones (dónde está cada artículo)
+- Catálogos de lugares: **Pisos, Racks, Filas, Columnas** (configurables: se pueden renombrar o apagar niveles). El depósito siempre forma parte de la ubicación.
+- **Asignar ubicación**: se busca un **artículo ya creado** del catálogo y se elige depósito + niveles; opcionalmente cantidad en ese lugar y una observación. La foto es la del artículo (no se carga acá).
+- Un artículo puede estar en varias ubicaciones; el sistema avisa dónde más está y no deja duplicar el mismo lugar.
+- Código secuencial por ubicación (`UBI-00001`…) con contador atómico.
+- **Etiqueta QR** por ubicación → `ubicacion.html?id=<id>` (pública, sin login): muestra artículo, foto, lugar, cantidad y observación. Plancha de etiquetas en PDF para imprimir y pegar en los estantes, y ficha PDF individual.
+- El listado de **Artículos** muestra en una columna dónde está guardado cada uno.
+- La colección `ubicaciones` es de **lectura pública** (para el QR), por eso guarda una copia del nombre/miniatura/unidad del artículo, que se refresca al editar el artículo. No debe contener datos sensibles.
 
 ### 4.9 Usuarios
 - Alta, edición y desactivación de usuarios del sistema.
@@ -97,7 +93,7 @@ La colección `activos` es de **lectura pública** (necesaria para que el QR fun
 
 Los roles se definen en `permissions.js` (`ROLES`, `ROLE_LABELS`) y se usan solo para mostrar/ocultar opciones en la UI. La seguridad real está en `firestore.rules`, que valida el rol contra el documento `usuarios/{uid}` en cada operación de lectura/escritura.
 
-Roles existentes: Admin, Supervisor, Encargado (ver `permissions.js` para el detalle exacto de qué puede hacer cada uno — incluye permisos granulares como `gestionarActivos`, `eliminarActivos`, `gestionarCatalogosActivos`, `imprimirTomaInventario`, `ajustarInventario`).
+Roles existentes: Admin, Supervisor, Encargado (ver `permissions.js` para el detalle exacto de qué puede hacer cada uno — incluye permisos granulares como `gestionarUbicaciones`, `eliminarUbicaciones`, `gestionarCatalogosUbicacion`, `imprimirTomaInventario`, `ajustarInventario`).
 
 Los usuarios además tienen **depósitos asignados**: un Encargado típicamente solo puede operar sobre los depósitos que tiene asignados (`depositosAsignados` en las rules).
 
@@ -117,11 +113,10 @@ Los usuarios además tienen **depósitos asignados**: un Encargado típicamente 
 | `ajustesInventario` | Cabecera de ajuste de inventario + detalle | **Inmutable** |
 | `entradas` | Cabecera de entrada manual + detalle (si la empresa la usa) | **Inmutable** |
 | `movimientos` | Líneas individuales de todo movimiento de stock (compra, salida, ajuste, anulación) | **Inmutable** |
-| `contadores` | Contadores atómicos (`movimientos`, `activos`) para IDs/códigos secuenciales | Interno |
+| `contadores` | Contadores atómicos (`movimientos`, `ubicaciones`) para números/códigos secuenciales | Interno |
 | `configuracion` | `empresa`: nombre y logo cargados por el Admin — **lectura pública** | Editable (Admin) |
-| `activos` | Bienes físicos (datos no sensibles) — **lectura pública** | Editable |
-| `activosCosto` | Costo/valor de cada activo — lectura restringida | Editable |
-| `tiposActivo`, `pisos`, `racks`, `filas`, `columnas` | Catálogos de ubicación/clasificación de activos | Editable |
+| `ubicaciones` | Artículo + lugar (depósito/piso/rack/fila/columna), cantidad, observación — **lectura pública** | Editable |
+| `pisos`, `racks`, `filas`, `columnas` | Catálogos de lugares para las ubicaciones | Editable |
 
 Patrón **cabecera + detalle**: operaciones agrupadas (Compras, Salidas, Ajustes) generan un documento de cabecera con un array `detalle` embebido, **y además** un documento por cada línea en `movimientos` (para que los reportes de historial puedan filtrar/listar por línea individual sin tener que desanidar arrays).
 
@@ -135,7 +130,7 @@ Se pegan en la consola del navegador (F12) estando logueado como Admin en la
 app **de la empresa correspondiente** — reutilizan los globals ya cargados
 (`db`, `auth`, `CONFIG`, `L`, `registrarMovimiento`). No se despliegan con la app.
 
-- `cargar-datos-base.js`: depósitos, sectores, proveedores, categorías y catálogos de activos (no duplica).
+- `cargar-datos-base.js`: depósitos, sectores, proveedores, categorías y catálogos de ubicación (no duplica).
 - `cargar-stock-inicial.js`: insumos + stock existente como entradas iniciales.
 - `reset-datos-operativos.js`: vacía catálogos y stock para arrancar de cero (pide escribir el ID de la empresa).
 - `reset-insumos-y-stock.js`: borra solo insumos y stock.
@@ -144,7 +139,7 @@ Las colecciones inmutables (`movimientos`, `facturasCompra`, `salidas`, `entrada
 
 ## 9. Versión actual
 
-- `APP_VERSION` en `js/app.js`: **2.2.0** (artículos con foto; "Artículo" y "Origen" como nombres por defecto). Ver `VERSIONADO.md`.
+- `APP_VERSION` en `js/app.js`: **2.3.0** (Ubicaciones de artículos en lugar de Activos). Ver `VERSIONADO.md`.
 - Historial completo: `CHANGELOG.md`.
 
 ## 10. Aprendizajes y decisiones de diseño clave
@@ -153,6 +148,6 @@ Las colecciones inmutables (`movimientos`, `facturasCompra`, `salidas`, `entrada
 
 - Todo lo que es un registro transaccional (compra, salida, ajuste) es **inmutable por diseño** — las correcciones son siempre movimientos inversos, nunca ediciones. Esto preserva la trazabilidad contable/de auditoría.
 - Los contadores secuenciales (para IDs humanamente legibles) se manejan con transacciones Firestore sobre un documento contador, para evitar colisiones con escrituras concurrentes.
-- Cualquier colección de lectura pública (como `activos`, necesaria para el QR) debe auditarse para que no contenga datos sensibles — de ahí la separación `activos` / `activosCosto`.
-- `config/empresa.config.js` + `js/config-loader.js` son compartidos entre `index.html` (app completa) y `activo.html` (página pública). Cualquier página nueva debe cargar los mismos SDKs y en el mismo orden que la app principal, aunque no vaya a usar login.
+- Cualquier colección de lectura pública (como `ubicaciones` e `insumosFoto`, necesarias para el QR) debe auditarse para que no contenga datos sensibles.
+- `config/empresa.config.js` + `js/config-loader.js` son compartidos entre `index.html` (app completa) y `ubicacion.html` (página pública). Cualquier página nueva debe cargar los mismos SDKs y en el mismo orden que la app principal, aunque no vaya a usar login.
 - La ficha pública escapa todo lo que viene de Firestore antes de insertarlo en el HTML (cualquiera puede abrirla, y cualquiera con permiso de edición puede escribir el nombre o la descripción de un activo).

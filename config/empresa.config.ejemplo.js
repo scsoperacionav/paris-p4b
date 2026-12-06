@@ -51,7 +51,7 @@ window.APP_CONFIG = {
   //                          Salida  = producto + cantidad + a quién / qué sector.
   //                          No hay precios, costos, gastos ni módulo Compras.
   //   true                → además: compras con factura, costo promedio
-  //                          ponderado, gasto por sector y costo de activos.
+  //                          ponderado y gasto por sector.
   // --------------------------------------------------------------------------
   controlValores: false,
 
@@ -87,7 +87,7 @@ window.APP_CONFIG = {
     reportes: true,
     tomaInventario: true,
     ajusteInventario: true,
-    activos: true,            // bienes con QR y ficha pública
+    ubicaciones: true,        // dónde está guardado cada artículo (rack/fila/columna) + etiqueta QR
   },
 
   // --------------------------------------------------------------------------
@@ -113,7 +113,7 @@ window.APP_CONFIG = {
     deposito:  { singular: 'Depósito',  plural: 'Depósitos',   genero: 'm' },
     sector:    { singular: 'Sector',    plural: 'Sectores',    genero: 'm' },
     proveedor: { singular: 'Origen',    plural: 'Orígenes',    genero: 'm' },   // de dónde vienen los ingresos
-    activo:    { singular: 'Activo',    plural: 'Activos',     genero: 'm' },
+    ubicacion: { singular: 'Ubicación', plural: 'Ubicaciones', genero: 'f' },
     // Ejemplos alternativos:
     // sector:   { singular: 'Departamento', plural: 'Departamentos', genero: 'm' },
     // proveedor:{ singular: 'Proveedor', plural: 'Proveedores', genero: 'm' },  // si usa compras
@@ -133,25 +133,20 @@ window.APP_CONFIG = {
   },
 
   // --------------------------------------------------------------------------
-  // Activos (solo si modulos.activos = true)
+  // Ubicaciones (solo si modulos.ubicaciones = true)
+  // Dónde está guardado físicamente cada artículo, con etiqueta QR.
   // --------------------------------------------------------------------------
-  activos: {
-    prefijoCodigo: 'ACT',   // ACT-00001
+  ubicaciones: {
+    prefijoCodigo: 'UBI',   // UBI-00001
     digitosCodigo: 5,
-    estados: [
-      { id: 'activo', etiqueta: 'Activo', nivel: 'ok' },
-      { id: 'mantenimiento', etiqueta: 'En mantenimiento', nivel: 'medio' },
-      { id: 'baja', etiqueta: 'De baja', nivel: 'bajo' },
-    ],
-    // Niveles de ubicación física. Podés renombrarlos o apagar los que no uses.
+    // Niveles debajo del depósito. Podés renombrarlos o apagar los que no uses.
     // (Las colecciones de Firestore siguen llamándose pisos/racks/filas/columnas.)
-    ubicacion: {
+    niveles: {
       piso:    { habilitado: true, singular: 'Piso',    plural: 'Pisos',    genero: 'm', ejemplo: 'Ej: Planta baja, Piso 1' },
       rack:    { habilitado: true, singular: 'Rack',    plural: 'Racks',    genero: 'm', ejemplo: 'Ej: Rack A' },
       fila:    { habilitado: true, singular: 'Fila',    plural: 'Filas',    genero: 'f', ejemplo: 'Ej: Fila 3' },
       columna: { habilitado: true, singular: 'Columna', plural: 'Columnas', genero: 'f', ejemplo: 'Ej: Columna 2' },
     },
-    mostrarCostoEnFormulario: true,   // solo aplica con controlValores: true
   },
 
   // --------------------------------------------------------------------------

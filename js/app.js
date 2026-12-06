@@ -10,7 +10,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 
 // Versión de la app: se actualiza a mano en cada tanda de cambios que se sube.
 // Ver CHANGELOG.md para el detalle de qué cambió en cada versión.
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -138,8 +138,8 @@ const NAV_ITEMS = [
   { id: 'reportes', label: 'Reportes', permiso: 'exportarReportes', modulo: 'reportes' },
   { id: 'tomaInventario', label: 'Toma de Inventario', permiso: 'imprimirTomaInventario', modulo: 'tomaInventario' },
   { id: 'ajusteInventario', label: 'Ajuste de Inventario', permiso: 'ajustarInventario', modulo: 'ajusteInventario' },
-  { id: 'activos', label: L.p('activo'), permiso: null, modulo: 'activos' },
-  { id: 'catalogosActivos', label: `Catálogos de ${L.p('activo')}`, permiso: 'gestionarCatalogosActivos', modulo: 'activos' },
+  { id: 'ubicaciones', label: L.p('ubicacion'), permiso: null, modulo: 'ubicaciones' },
+  { id: 'catalogosUbicacion', label: `Catálogos de ${L.sl('ubicacion')}`, permiso: 'gestionarCatalogosUbicacion', modulo: 'ubicaciones' },
   { id: 'usuarios', label: 'Usuarios', permiso: 'gestionarUsuarios' },
   { id: 'configuracion', label: 'Configuración', permiso: 'gestionarConfiguracion' },
 ];
@@ -453,6 +453,22 @@ function SelectorFotoArticulo({ preview, onElegir, onQuitar, compacto }) {
   );
 }
 
+// Las ubicaciones guardan una copia del nombre/miniatura/unidad del artículo
+// (la ficha pública del QR no puede leer el catálogo). Al editar el artículo
+// se refresca esa copia.
+async function sincronizarUbicacionesDeArticulo(insumoId) {
+  if (!moduloActivo('ubicaciones')) return;
+  try {
+    const art = (await db.collection('insumos').doc(insumoId).get()).data() || {};
+    const snap = await db.collection('ubicaciones').where('articuloId', '==', insumoId).get();
+    for (const d of snap.docs) {
+      await d.ref.update({ articuloNombre: art.nombre || '', articuloFotoMini: art.fotoMini || '', articuloUnidad: art.unidadMedida || '' });
+    }
+  } catch (e) {
+    console.warn('No se pudieron actualizar las ubicaciones del artículo', e);
+  }
+}
+
 function InsumoForm({ insumo, categorias, onClose }) {
   const [form, setForm] = useState(insumo || {
     nombre: '', categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: '', activo: true,
@@ -491,6 +507,7 @@ function InsumoForm({ insumo, categorias, onClose }) {
         await ref.set({ ...data, fotoMini: '' });
       }
       if (fotoNueva !== undefined) await guardarFotoArticulo(insumoId, fotoNueva);
+      if (insumo) await sincronizarUbicacionesDeArticulo(insumoId);
       onClose();
     } catch (err) {
       setError(err.message || 'No se pudo guardar.');
@@ -555,7 +572,13 @@ function InsumoForm({ insumo, categorias, onClose }) {
   );
 }
 
-function InsumosView({ usuario, insumos, categorias }) {
+function InsumosView({ usuario, insumos, categorias, ubicaciones = [] }) {
+  const conUbicaciones = moduloActivo('ubicaciones');
+  const ubicacionesPorArticulo = useMemo(() => {
+    const m = {};
+    ubicaciones.forEach((u) => { (m[u.articuloId] = m[u.articuloId] || []).push(u); });
+    return m;
+  }, [ubicaciones]);
   const [modalInsumo, setModalInsumo] = useState(null); // null | 'nuevo' | insumoObj
   const [modalCategorias, setModalCategorias] = useState(false);
   const [verFoto, setVerFoto] = useState(null);
@@ -564,6 +587,8 @@ function InsumosView({ usuario, insumos, categorias }) {
 
   async function eliminarInsumo(insumo) {
     if (!confirm(`¿Eliminar "${insumo.nombre}"? Esto no borra su historial de movimientos.`)) return;
+    if ((ubicacionesPorArticulo[insumo.id] || []).length > 0
+      && !confirm(`Tiene ${ubicacionesPorArticulo[insumo.id].length} ${L.pl('ubicacion')} asignada(s), que van a quedar marcadas como "eliminado del catálogo". ¿Seguir?`)) return;
     await db.collection('insumos').doc(insumo.id).delete();
     db.collection('insumosFoto').doc(insumo.id).delete().catch(() => {});
   }
@@ -601,7 +626,7 @@ function InsumosView({ usuario, insumos, categorias }) {
           <table>
             <thead>
               <tr>
-                <th></th><th>Nombre</th><th>Categoría</th><th>Subcategoría</th><th>Unidad</th><th>Mínimo</th>
+                <th></th><th>Nombre</th><th>Categoría</th><th>Subcategoría</th><th>Unidad</th><th>Mínimo</th>{conUbicaciones && <th>{L.s('ubicacion')}</th>}
                 {puedeEscribir && <th></th>}
               </tr>
             </thead>
@@ -614,6 +639,12 @@ function InsumosView({ usuario, insumos, categorias }) {
                   <td>{i.subcategoria || '-'}</td>
                   <td>{i.unidadMedida}</td>
                   <td className="qty">{i.stockMinimo}</td>
+                  {conUbicaciones && (
+                    <td style={{ fontSize: 12 }}>
+                      {(ubicacionesPorArticulo[i.id] || []).map((u) => <div key={u.id}>{textoUbicacion(u)}</div>)}
+                      {!(ubicacionesPorArticulo[i.id] || []).length && <span style={{ color: 'var(--text-muted)' }}>Sin asignar</span>}
+                    </td>
+                  )}
                   {puedeEscribir && (
                     <td style={{ display: 'flex', gap: 6 }}>
                       <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setModalInsumo(i)}>Editar</button>
@@ -2554,11 +2585,13 @@ function AjusteInventarioView({ usuario, insumos, depositos, stock }) {
 }
 
 // ---------------------------------------------------------------------------
-// Catálogos simples reutilizables (Tipos de activo, Pisos, Racks, Filas, Columnas)
-// Todos son colecciones planas con un solo campo "nombre" — se reutiliza el
-// mismo formulario/tabla para las cinco, cambiando solo la colección y la
-// etiqueta que se muestra.
+// Catálogos de ubicación (Pisos, Racks, Filas, Columnas)
+// Colecciones planas con un solo campo "nombre" — se reutiliza el mismo
+// formulario/tabla para todas, cambiando solo la colección y la etiqueta.
+// Los niveles (y sus nombres) se configuran en CONFIG.ubicaciones.niveles.
 // ---------------------------------------------------------------------------
+
+const COLECCION_UBICACION = { piso: 'pisos', rack: 'racks', fila: 'filas', columna: 'columnas' };
 
 function CatalogoSimpleForm({ coleccion, item, clave, placeholder, onClose }) {
   const [nombre, setNombre] = useState(item ? item.nombre : '');
@@ -2596,7 +2629,7 @@ function CatalogoSimpleView({ coleccion, clave, placeholder, items, puedeEscribi
   const [modal, setModal] = useState(null);
 
   async function eliminar(item) {
-    if (!confirm(`¿Eliminar "${item.nombre}"? ${L.p('activo')} que ya lo usan conservan el nombre guardado, pero no vas a poder elegirlo de nuevo.`)) return;
+    if (!confirm(`¿Eliminar "${item.nombre}"? ${L.p('ubicacion')} que ya lo usan conservan el nombre guardado, pero no vas a poder elegirlo de nuevo.`)) return;
     await db.collection(coleccion).doc(item.id).delete();
   }
 
@@ -2641,87 +2674,80 @@ function CatalogoSimpleView({ coleccion, clave, placeholder, items, puedeEscribi
   );
 }
 
-function CatalogosActivosView({ usuario, tiposActivo, pisos, racks, filas, columnas }) {
-  const [tab, setTab] = useState('tipos');
-  const puedeEscribir = tienePermiso(usuario.rol, 'gestionarCatalogosActivos');
-
-  // Las pestañas de ubicación salen de CONFIG.activos.ubicacion (la empresa
-  // puede renombrar o apagar niveles). Las colecciones de Firestore no cambian.
+function CatalogosUbicacionView({ usuario, pisos, racks, filas, columnas }) {
+  const niveles = nivelesUbicacion();
+  const [tab, setTab] = useState(niveles[0] ? niveles[0].clave : '');
+  const puedeEscribir = tienePermiso(usuario.rol, 'gestionarCatalogosUbicacion');
   const listas = { piso: pisos, rack: racks, fila: filas, columna: columnas };
-  const TABS = [
-    { id: 'tipos', clave: 'tipoActivo', coleccion: 'tiposActivo', items: tiposActivo, placeholder: 'Ej: Silla, Mueble, Cortina' },
-    ...nivelesUbicacion().map((n) => ({ id: n.clave, clave: n.clave, coleccion: COLECCION_UBICACION[n.clave], items: listas[n.clave], placeholder: n.ejemplo || '' })),
-  ];
-  const actual = TABS.find((t) => t.id === tab) || TABS[0];
+  const actual = niveles.find((n) => n.clave === tab) || niveles[0];
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1>Catálogos de {L.p('activo')}</h1>
+          <h1>Catálogos de {L.sl('ubicacion')}</h1>
           <p>
-            Tipos{nivelesUbicacion().length > 0 ? ` y ubicación (${nivelesUbicacion().map((n) => n.singular).join(' / ')})` : ''} que se usan al registrar {L.un('activo')}.
+            Lugares físicos ({niveles.map((n) => n.singular).join(' / ') || 'sin niveles'}) que se usan al asignar {L.el('ubicacion')} de {L.un('insumo')}.
+            {L.p('deposito')} se administran en su propio menú.
           </p>
         </div>
       </div>
-      <div className="tabs">
-        {TABS.map((t) => (
-          <div key={t.id} className={`tab ${actual.id === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>{L.p(t.clave)}</div>
-        ))}
-      </div>
-      <CatalogoSimpleView
-        key={actual.id}
-        coleccion={actual.coleccion} clave={actual.clave}
-        placeholder={actual.placeholder} items={actual.items} puedeEscribir={puedeEscribir}
-      />
+      {niveles.length === 0 ? (
+        <EmptyState text="No hay niveles de ubicación habilitados en la configuración de la empresa." />
+      ) : (
+        <React.Fragment>
+          <div className="tabs">
+            {niveles.map((n) => (
+              <div key={n.clave} className={`tab ${actual.clave === n.clave ? 'active' : ''}`} onClick={() => setTab(n.clave)}>{L.p(n.clave)}</div>
+            ))}
+          </div>
+          <CatalogoSimpleView
+            key={actual.clave}
+            coleccion={COLECCION_UBICACION[actual.clave]} clave={actual.clave}
+            placeholder={actual.ejemplo || ''} items={listas[actual.clave]} puedeEscribir={puedeEscribir}
+          />
+        </React.Fragment>
+      )}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Activos (muebles, sillas, cortinas y demás bienes con seguimiento por QR)
+// Ubicaciones: DÓNDE está guardado físicamente cada artículo.
+// Cada registro une un artículo del catálogo con un lugar:
+//   Depósito → Piso → Rack → Fila → Columna (niveles configurables)
+// Un mismo artículo puede tener varias ubicaciones (ej. en dos racks).
+// La foto NO se carga acá: es la del artículo.
+//
+// Colección "ubicaciones" — LECTURA PÚBLICA a propósito, para que la etiqueta
+// QR (ubicacion.html) se pueda abrir sin login. Por eso guarda una copia del
+// nombre y la miniatura del artículo (se actualizan al editar el artículo).
 // ---------------------------------------------------------------------------
 
-// Estados y niveles de ubicación configurables por empresa (CONFIG.activos)
-const ESTADOS_ACTIVO = CONFIG.activos.estados.map((e) => e.id);
-const ESTADO_LABELS = Object.fromEntries(CONFIG.activos.estados.map((e) => [e.id, e.etiqueta]));
-const COLECCION_UBICACION = { piso: 'pisos', rack: 'racks', fila: 'filas', columna: 'columnas' };
-
-function claseEstadoActivo(id) {
-  const nivel = estadoActivo(id).nivel;
-  return nivel === 'bajo' ? 'low' : nivel === 'medio' ? 'mid' : '';
-}
-
 function ubicacionHabilitada(clave) {
-  const def = CONFIG.activos.ubicacion[clave];
+  const def = CONFIG.ubicaciones.niveles[clave];
   return !!def && def.habilitado !== false;
 }
 
-// Pares [etiqueta, valor] de la ubicación de un activo, en orden:
-// Piso → Depósito → Rack → Fila → Columna (salteando los niveles apagados).
-function partesUbicacion(activo) {
-  const out = [];
-  if (ubicacionHabilitada('piso')) out.push([L.s('piso'), activo.pisoNombre]);
-  out.push([L.s('deposito'), activo.depositoNombre]);
-  ['rack', 'fila', 'columna'].forEach((k) => {
-    if (ubicacionHabilitada(k)) out.push([L.s(k), activo[`${k}Nombre`]]);
+// Pares [etiqueta, valor]: Depósito → Piso → Rack → Fila → Columna
+function partesUbicacion(u) {
+  const out = [[L.s('deposito'), u.depositoNombre]];
+  ['piso', 'rack', 'fila', 'columna'].forEach((k) => {
+    if (ubicacionHabilitada(k)) out.push([L.s(k), u[`${k}Nombre`]]);
   });
   return out;
 }
 
-function textoUbicacion(activo) {
-  return partesUbicacion(activo).map(([, v]) => v).filter(Boolean).join(' / ');
+function textoUbicacion(u) {
+  return partesUbicacion(u).map(([, v]) => v).filter(Boolean).join(' / ');
 }
 
-function formatearCodigoActivo(numero) {
-  const prefijo = CONFIG.activos.prefijoCodigo || 'ACT';
-  const digitos = Number(CONFIG.activos.digitosCodigo) || 5;
+function formatearCodigoUbicacion(numero) {
+  const prefijo = CONFIG.ubicaciones.prefijoCodigo || 'UBI';
+  const digitos = Number(CONFIG.ubicaciones.digitosCodigo) || 5;
   return `${prefijo}-${String(numero).padStart(digitos, '0')}`;
 }
 
-// Genera la imagen del QR (como PNG en base64) enteramente en el navegador,
-// sin depender de ningún servicio externo. QRCode.js dibuja en un <canvas>
-// oculto y de ahí se extrae la imagen.
 // Devuelve el ancho/alto real de una imagen (dataURL), para poder calcularle
 // un tamaño en el PDF que respete la proporción original y no la estire.
 function obtenerDimensionesImagen(dataUrl) {
@@ -2733,6 +2759,7 @@ function obtenerDimensionesImagen(dataUrl) {
   });
 }
 
+// Genera la imagen del QR (PNG base64) en el navegador, sin servicios externos.
 function generarQRDataURL(texto, tamano) {
   return new Promise((resolve) => {
     const contenedor = document.createElement('div');
@@ -2749,176 +2776,164 @@ function generarQRDataURL(texto, tamano) {
   });
 }
 
-// URL base de la página pública del QR. Se arma a partir de dónde está
-// corriendo la app ahora mismo, así funciona igual en local y en producción
-// sin tener que hardcodear el dominio de GitHub Pages.
-function urlBaseActivos() {
-  return new URL('activo.html', window.location.href).href.split('?')[0].split('#')[0];
+// URL de la página pública del QR, relativa a donde corre la app (sirve en
+// local y en GitHub Pages sin hardcodear el dominio).
+function urlFichaUbicacion(id) {
+  const base = new URL('ubicacion.html', window.location.href).href.split('?')[0].split('#')[0];
+  return `${base}?id=${id}`;
 }
 
-async function exportarFichaActivoPDF(activo, configuracion) {
-  const url = `${urlBaseActivos()}?id=${activo.id}`;
-  const qrDataUrl = await generarQRDataURL(url, 300);
+async function fotoGrandeArticulo(articuloId) {
+  try {
+    const snap = await db.collection('insumosFoto').doc(articuloId).get();
+    return snap.exists ? snap.data().foto || '' : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+async function exportarFichaUbicacionPDF(u, insumo, configuracion) {
+  const qrDataUrl = await generarQRDataURL(urlFichaUbicacion(u.id), 300);
+  const foto = (await fotoGrandeArticulo(u.articuloId)) || (insumo && insumo.fotoMini) || u.articuloFotoMini || '';
 
   const doc = new jspdf.jsPDF();
-  let y = encabezadoPDF(doc, configuracion, `Ficha de ${L.sl('activo')}`) + 2;
+  let y = encabezadoPDF(doc, configuracion, `Ficha de ${L.sl('ubicacion')}`) + 4;
   doc.setFontSize(15);
-  doc.text(activo.nombre, 14, y);
+  doc.text(insumo ? insumo.nombre : u.articuloNombre, 14, y);
   y += 6;
   doc.setFontSize(10);
   doc.setTextColor(120);
-  doc.text(activo.codigo || '', 14, y);
+  doc.text(u.codigo || '', 14, y);
   doc.setTextColor(0);
   y += 8;
 
-  if (activo.fotoBase64) {
+  if (foto) {
     try {
-      const dim = await obtenerDimensionesImagen(activo.fotoBase64);
-      const maxAncho = 180;
-      const maxAlto = 75;
-      let anchoFinal = maxAncho;
-      let altoFinal = (dim.height / dim.width) * anchoFinal;
-      if (altoFinal > maxAlto) {
-        altoFinal = maxAlto;
-        anchoFinal = (dim.width / dim.height) * altoFinal;
-      }
-      doc.addImage(activo.fotoBase64, 'JPEG', 14, y, anchoFinal, altoFinal);
-      y += altoFinal + 6;
+      const dim = await obtenerDimensionesImagen(foto);
+      const maxAncho = 120;
+      const maxAlto = 70;
+      let ancho = maxAncho;
+      let alto = (dim.height / dim.width) * ancho;
+      if (alto > maxAlto) { alto = maxAlto; ancho = (dim.width / dim.height) * alto; }
+      doc.addImage(foto, 'JPEG', 14, y, ancho, alto);
+      y += alto + 6;
     } catch (e) { /* foto inválida, seguimos sin ella */ }
   }
 
   doc.addImage(qrDataUrl, 'PNG', 14, y, 55, 55);
-
   const xTexto = 78;
   let yTexto = y + 6;
   doc.setFontSize(10);
   const lineas = [
-    ['Tipo', activo.tipoNombre || '-'],
-    ['Cantidad', String(activo.cantidad || 1)],
-    ['Estado', estadoActivo(activo.estado).etiqueta],
-    ['Fecha de ingreso', activo.fechaIngreso || '-'],
-    ...partesUbicacion(activo).map(([etiqueta, valor]) => [etiqueta, valor || '-']),
+    [L.s('insumo'), insumo ? insumo.nombre : u.articuloNombre],
+    ['Cantidad', u.cantidad != null ? `${u.cantidad} ${u.articuloUnidad || ''}` : '-'],
+    ...partesUbicacion(u).map(([etiqueta, valor]) => [etiqueta, valor || '-']),
   ];
   lineas.forEach(([label, valor]) => {
     doc.setFont(undefined, 'bold');
     doc.text(`${label}:`, xTexto, yTexto);
     doc.setFont(undefined, 'normal');
-    doc.text(String(valor), xTexto + 32, yTexto);
+    doc.text(doc.splitTextToSize(String(valor), 80), xTexto + 30, yTexto);
     yTexto += 6;
   });
 
   y += 62;
-  if (activo.descripcion) {
+  if (u.descripcion) {
     doc.setFontSize(9);
-    doc.text('Descripción:', 14, y);
-    const partido = doc.splitTextToSize(activo.descripcion, 180);
+    doc.text('Observación:', 14, y);
+    const partido = doc.splitTextToSize(u.descripcion, 180);
     doc.text(partido, 14, y + 5);
-    y += 5 + partido.length * 4.5;
   }
 
   doc.setFontSize(8);
   doc.setTextColor(120);
   doc.text('Escaneá el código QR para ver esta ficha desde el celular.', 14, 285);
-
-  doc.save(`${slugArchivo(L.s('activo'))}_${activo.codigo || ''}_${slugArchivo(activo.nombre)}.pdf`);
+  doc.save(`${slugArchivo(L.s('ubicacion'))}_${u.codigo || ''}_${slugArchivo(u.articuloNombre)}.pdf`);
 }
 
-async function exportarPlanchaQRPDF(activos, configuracion) {
+// Plancha de etiquetas QR para imprimir y pegar en los estantes
+async function exportarEtiquetasQRPDF(lista, insumosPorId, configuracion) {
   const doc = new jspdf.jsPDF();
   const cols = 3;
   const marginX = 12;
   const marginY = 16;
   const cellW = 62;
-  const cellH = 68;
+  const cellH = 72;
   let col = 0;
   let row = 0;
-  let y = marginY;
 
   doc.setFontSize(12);
-  doc.text(configuracion.nombreEmpresa || `Etiquetas de ${L.pl('activo')}`, marginX, 10);
+  doc.text(`${configuracion.nombreEmpresa || CONFIG.empresa.nombre} — Etiquetas de ${L.pl('ubicacion')}`, marginX, 10);
 
-  for (const activo of activos) {
-    const url = `${urlBaseActivos()}?id=${activo.id}`;
-    const qrDataUrl = await generarQRDataURL(url, 200);
-
+  for (const u of lista) {
+    const qrDataUrl = await generarQRDataURL(urlFichaUbicacion(u.id), 200);
+    const ins = insumosPorId[u.articuloId];
     const x = marginX + col * cellW;
     const yPos = marginY + row * cellH;
 
     doc.setDrawColor(210);
     doc.rect(x, yPos, cellW - 4, cellH - 4);
-    doc.addImage(qrDataUrl, 'PNG', x + (cellW - 4 - 40) / 2, yPos + 4, 40, 40);
+    doc.addImage(qrDataUrl, 'PNG', x + (cellW - 4 - 38) / 2, yPos + 3, 38, 38);
     doc.setFontSize(8);
     doc.setTextColor(20);
-    const nombreCorto = doc.splitTextToSize(activo.nombre, cellW - 8);
-    doc.text(nombreCorto, x + 2, yPos + 48);
+    const nombre = doc.splitTextToSize(ins ? ins.nombre : u.articuloNombre, cellW - 8).slice(0, 2);
+    doc.text(nombre, x + 2, yPos + 46);
     doc.setFontSize(7);
-    doc.setTextColor(120);
-    doc.text(activo.codigo || '', x + 2, yPos + 48 + nombreCorto.length * 3.5);
+    doc.setTextColor(90);
+    const lugar = doc.splitTextToSize(textoUbicacion(u), cellW - 8).slice(0, 2);
+    doc.text(lugar, x + 2, yPos + 46 + nombre.length * 3.5);
+    doc.setTextColor(140);
+    doc.text(u.codigo || '', x + 2, yPos + cellH - 7);
     doc.setTextColor(20);
 
     col++;
     if (col >= cols) {
       col = 0;
       row++;
-      if (marginY + (row + 1) * cellH > 280) {
+      if (marginY + (row + 1) * cellH > 285) {
         doc.addPage();
         row = 0;
-        y = marginY;
       }
     }
   }
 
-  doc.save(`Etiquetas_QR_${slugArchivo(L.pl('activo'))}_${hoyISO()}.pdf`);
+  doc.save(`Etiquetas_QR_${slugArchivo(L.pl('ubicacion'))}_${hoyISO()}.pdf`);
 }
 
-function ActivoForm({ activo, usuario, depositos, tiposActivo, pisos, racks, filas, columnas, onClose }) {
+function UbicacionForm({ ubicacion, usuario, insumos, depositos, ubicaciones, pisos, racks, filas, columnas, articuloInicial, onClose }) {
   const depositosOperables = depositos.filter((d) => puedeOperarDeposito(usuario, d.id));
-  const [form, setForm] = useState(activo || {
-    nombre: '', tipoId: '', cantidad: 1, descripcion: '', estado: ESTADOS_ACTIVO[0],
-    fechaIngreso: hoyISO(),
-    pisoId: '', depositoId: depositosOperables[0]?.id || '', rackId: '', filaId: '', columnaId: '',
-    costo: '',
+  const insumoInicial = ubicacion
+    ? insumos.find((i) => i.id === ubicacion.articuloId)
+    : articuloInicial || null;
+  const [articuloTexto, setArticuloTexto] = useState(insumoInicial ? insumoInicial.nombre : (ubicacion ? ubicacion.articuloNombre : ''));
+  const [form, setForm] = useState(ubicacion ? {
+    cantidad: ubicacion.cantidad != null ? String(ubicacion.cantidad) : '',
+    descripcion: ubicacion.descripcion || '',
+    depositoId: ubicacion.depositoId || '',
+    pisoId: ubicacion.pisoId || '', rackId: ubicacion.rackId || '', filaId: ubicacion.filaId || '', columnaId: ubicacion.columnaId || '',
+  } : {
+    cantidad: '', descripcion: '',
+    depositoId: depositosOperables[0]?.id || '', pisoId: '', rackId: '', filaId: '', columnaId: '',
   });
-  const [fotoBase64, setFotoBase64] = useState(activo ? activo.fotoBase64 || '' : '');
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
 
-  // El costo vive en "activosCosto" (documento aparte, de lectura restringida),
-  // así que si estamos editando hay que traerlo aparte para no mostrar el
-  // campo vacío como si nunca se hubiera cargado un costo.
-  useEffect(() => {
-    if (!activo) return;
-    db.collection('activosCosto').doc(activo.id).get().then((snap) => {
-      if (snap.exists) setForm((f) => ({ ...f, costo: snap.data().costo }));
-    });
-  }, [activo]);
-
-  async function manejarFoto(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    if (!['image/png', 'image/jpeg'].includes(file.type)) {
-      alert('Solo se aceptan imágenes PNG o JPG.');
-      return;
-    }
-    const dataUrl = await redimensionarImagen(file, 500);
-    setFotoBase64(dataUrl);
-  }
+  const articulo = insumos.find((i) => i.nombre.trim().toLowerCase() === articuloTexto.trim().toLowerCase());
+  const listas = { piso: pisos, rack: racks, fila: filas, columna: columnas };
 
   function nombreDe(lista, id) {
     const it = lista.find((x) => x.id === id);
     return it ? it.nombre : '';
   }
 
-  const listasUbicacion = { piso: pisos, rack: racks, fila: filas, columna: columnas };
-
-  function selectorUbicacion(clave) {
+  function selector(clave) {
     const campo = `${clave}Id`;
     return (
       <div className="field" style={{ flex: 1, minWidth: 110 }} key={clave}>
         <label>{L.s(clave)}</label>
         <select value={form[campo] || ''} onChange={(e) => setForm({ ...form, [campo]: e.target.value })}>
           <option value="">-</option>
-          {listasUbicacion[clave].map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
+          {listas[clave].map((x) => <option key={x.id} value={x.id}>{x.nombre}</option>)}
         </select>
       </div>
     );
@@ -2927,144 +2942,124 @@ function ActivoForm({ activo, usuario, depositos, tiposActivo, pisos, racks, fil
   async function guardar(e) {
     e.preventDefault();
     setError('');
-    if (!form.nombre.trim() || !form.depositoId) {
-      setError(`Completá al menos el nombre y ${L.el('deposito')}.`);
+    if (!articulo) { setError(`Elegí ${L.un('insumo')} de la lista (tiene que existir en el catálogo).`); return; }
+    if (!form.depositoId) { setError(`Elegí ${L.el('deposito')}.`); return; }
+
+    // Evita cargar dos veces el mismo artículo en exactamente el mismo lugar
+    const mismoLugar = (u) => u.articuloId === articulo.id && u.depositoId === form.depositoId
+      && ['piso', 'rack', 'fila', 'columna'].every((k) => (u[`${k}Id`] || '') === (form[`${k}Id`] || ''));
+    const duplicada = ubicaciones.find((u) => mismoLugar(u) && (!ubicacion || u.id !== ubicacion.id));
+    if (duplicada) {
+      setError(`"${articulo.nombre}" ya tiene esa ${L.sl('ubicacion')} (${duplicada.codigo}). Editá esa en lugar de crear otra.`);
       return;
     }
+
     setGuardando(true);
     try {
-      const datosPublicos = {
-        nombre: form.nombre.trim(),
-        tipoId: form.tipoId, tipoNombre: nombreDe(tiposActivo, form.tipoId),
-        cantidad: Number(form.cantidad) || 1,
-        descripcion: form.descripcion || '',
-        estado: form.estado,
-        fechaIngreso: form.fechaIngreso,
-        pisoId: form.pisoId, pisoNombre: nombreDe(pisos, form.pisoId),
+      const datos = {
+        articuloId: articulo.id,
+        articuloNombre: articulo.nombre,
+        articuloFotoMini: articulo.fotoMini || '',
+        articuloUnidad: articulo.unidadMedida || '',
+        cantidad: form.cantidad === '' ? null : Number(form.cantidad),
+        descripcion: form.descripcion.trim(),
         depositoId: form.depositoId, depositoNombre: nombreDe(depositos, form.depositoId),
-        rackId: form.rackId, rackNombre: nombreDe(racks, form.rackId),
-        filaId: form.filaId, filaNombre: nombreDe(filas, form.filaId),
-        columnaId: form.columnaId, columnaNombre: nombreDe(columnas, form.columnaId),
-        fotoBase64: fotoBase64 || '',
+        usuarioId: usuario.uid, usuarioNombre: usuario.nombre || usuario.email,
+        fechaActualizacion: firebase.firestore.FieldValue.serverTimestamp(),
       };
+      ['piso', 'rack', 'fila', 'columna'].forEach((k) => {
+        const id = ubicacionHabilitada(k) ? form[`${k}Id`] || '' : '';
+        datos[`${k}Id`] = id;
+        datos[`${k}Nombre`] = nombreDe(listas[k], id);
+      });
 
-      let activoId = activo ? activo.id : null;
-      if (activo) {
-        await db.collection('activos').doc(activo.id).update(datosPublicos);
+      if (ubicacion) {
+        await db.collection('ubicaciones').doc(ubicacion.id).update(datos);
       } else {
-        // El código (ACT-00001, ACT-00002...) se asigna dentro de una
-        // transacción con un contador atómico, igual que la numeración de
-        // movimientos: así nunca se repite aunque se creen varios activos
-        // al mismo tiempo desde distintas sesiones.
-        const nuevoRef = db.collection('activos').doc();
-        const contadorRef = db.collection('contadores').doc('activos');
+        // Código secuencial (UBI-00001...) con contador atómico, igual que la
+        // numeración de movimientos: nunca se repite aunque carguen dos a la vez.
+        const nuevoRef = db.collection('ubicaciones').doc();
+        const contadorRef = db.collection('contadores').doc('ubicaciones');
         await db.runTransaction(async (tx) => {
           const contadorSnap = await tx.get(contadorRef);
           const numero = (contadorSnap.exists ? contadorSnap.data().ultimo : 0) + 1;
-          const codigo = formatearCodigoActivo(numero);
           tx.set(contadorRef, { ultimo: numero }, { merge: true });
-          tx.set(nuevoRef, { ...datosPublicos, codigo });
+          tx.set(nuevoRef, { ...datos, codigo: formatearCodigoUbicacion(numero), fechaAlta: firebase.firestore.FieldValue.serverTimestamp() });
         });
-        activoId = nuevoRef.id;
       }
-
-      // El costo vive en un documento aparte, de lectura restringida (ver firestore.rules).
-      if (CONFIG.activos.mostrarCostoEnFormulario && form.costo !== '' && form.costo != null) {
-        await db.collection('activosCosto').doc(activoId).set({ costo: Number(form.costo) }, { merge: true });
-      }
-
       onClose();
     } catch (err) {
-      setError(err.message || `No se pudo guardar ${L.el('activo')}.`);
+      setError(err.message || 'No se pudo guardar.');
     } finally {
       setGuardando(false);
     }
   }
 
+  const faltanCatalogos = nivelesUbicacion().filter((n) => listas[n.clave].length === 0);
+
   return (
-    <Modal title={activo ? L.editar('activo') : L.nuevo('activo')} onClose={onClose} wide>
+    <Modal title={ubicacion ? `Editar ${L.sl('ubicacion')}` : `Asignar ${L.sl('ubicacion')}`} onClose={onClose} wide>
       <form onSubmit={guardar}>
-        {activo ? (
-          <div className="hint" style={{ marginBottom: 10, fontFamily: 'var(--font-mono)', fontSize: 13 }}>Código: {activo.codigo || '-'}</div>
+        {ubicacion ? (
+          <div className="hint" style={{ marginBottom: 10, fontFamily: 'var(--font-mono)', fontSize: 13 }}>Código: {ubicacion.codigo || '-'}</div>
         ) : (
-          <div className="hint" style={{ marginBottom: 10 }}>El código ({formatearCodigoActivo(1)}, etc.) se asigna automáticamente al guardar.</div>
+          <div className="hint" style={{ marginBottom: 10 }}>El código ({formatearCodigoUbicacion(1)}, etc.) se asigna automáticamente al guardar.</div>
         )}
-        <div style={{ display: 'flex', gap: 10 }}>
-          <div className="field" style={{ flex: 2 }}>
-            <label>Nombre</label>
-            <input required value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} placeholder="Ej: Silla giratoria negra" />
-          </div>
-          <div className="field" style={{ flex: 1 }}>
-            <label>Cantidad</label>
-            <input type="number" min="1" value={form.cantidad} onChange={(e) => setForm({ ...form, cantidad: e.target.value })} />
-            <div className="hint">1 si es un ítem único; más si agrupás varios iguales bajo un mismo registro/QR.</div>
+
+        <datalist id="lista-articulos-ubicacion">
+          {insumos.map((i) => <option key={i.id} value={i.nombre} />)}
+        </datalist>
+        <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
+          <MiniaturaArticulo insumo={articulo} tamano={72} />
+          <div style={{ flex: 1 }}>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <div className="field" style={{ flex: 3 }}>
+                <label>{L.s('insumo')}</label>
+                <input
+                  required list="lista-articulos-ubicacion" autoFocus={!ubicacion && !articuloInicial}
+                  placeholder={`Escribí para buscar ${L.un('insumo')} del catálogo`}
+                  value={articuloTexto} onChange={(e) => setArticuloTexto(e.target.value)}
+                />
+                {articuloTexto.trim() && !articulo && <div className="hint" style={{ color: 'var(--danger)' }}>No existe en el catálogo. Primero crealo en "{L.p('insumo')}".</div>}
+                {articulo && (
+                  <div className="hint">
+                    Unidad: {articulo.unidadMedida}
+                    {(() => {
+                      const otras = ubicaciones.filter((u) => u.articuloId === articulo.id && (!ubicacion || u.id !== ubicacion.id));
+                      return otras.length > 0 ? ` · Ya está en: ${otras.map(textoUbicacion).join(' | ')}` : '';
+                    })()}
+                  </div>
+                )}
+              </div>
+              <div className="field" style={{ flex: 1 }}>
+                <label>Cantidad aquí (opcional)</label>
+                <input type="number" min="0" step="0.01" value={form.cantidad} onChange={(e) => setForm({ ...form, cantidad: e.target.value })} />
+              </div>
+            </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: 10 }}>
-          <div className="field" style={{ flex: 1 }}>
-            <label>Tipo</label>
-            <select value={form.tipoId} onChange={(e) => setForm({ ...form, tipoId: e.target.value })}>
-              <option value="">Sin tipo</option>
-              {tiposActivo.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-            </select>
-          </div>
-          <div className="field" style={{ flex: 1 }}>
-            <label>Estado</label>
-            <select value={form.estado} onChange={(e) => setForm({ ...form, estado: e.target.value })}>
-              {ESTADOS_ACTIVO.map((e) => <option key={e} value={e}>{ESTADO_LABELS[e]}</option>)}
-            </select>
-          </div>
-          <div className="field" style={{ flex: 1 }}>
-            <label>Fecha de ingreso</label>
-            <input type="date" value={form.fechaIngreso} onChange={(e) => setForm({ ...form, fechaIngreso: e.target.value })} />
-          </div>
-        </div>
-
-        <label style={{ fontSize: 12.5, fontWeight: 500, display: 'block', marginBottom: 6 }}>Ubicación</label>
-        {nivelesUbicacion().some((n) => listasUbicacion[n.clave].length === 0) && (
+        <label style={{ fontSize: 12.5, fontWeight: 500, display: 'block', margin: '4px 0 6px' }}>{L.s('ubicacion')} física</label>
+        {faltanCatalogos.length > 0 && (
           <div className="hint" style={{ marginBottom: 8 }}>
-            {nivelesUbicacion().filter((n) => listasUbicacion[n.clave].length === 0).map((n) => n.plural).join(', ')} todavía sin opciones cargadas —
-            se crean desde el menú "Catálogos de {L.p('activo')}" (tiene una pestaña para cada uno).
+            {faltanCatalogos.map((n) => n.plural).join(', ')} todavía sin opciones cargadas — se crean desde el menú "Catálogos de {L.sl('ubicacion')}".
           </div>
         )}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          {ubicacionHabilitada('piso') && selectorUbicacion('piso')}
-          <div className="field" style={{ flex: 1, minWidth: 120 }}>
+          <div className="field" style={{ flex: 1, minWidth: 130 }}>
             <label>{L.s('deposito')}</label>
             <select required value={form.depositoId} onChange={(e) => setForm({ ...form, depositoId: e.target.value })}>
               <option value="">Seleccioná</option>
               {depositosOperables.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
             </select>
           </div>
-          {['rack', 'fila', 'columna'].filter(ubicacionHabilitada).map((k) => selectorUbicacion(k))}
+          {['piso', 'rack', 'fila', 'columna'].filter(ubicacionHabilitada).map((k) => selector(k))}
         </div>
 
         <div className="field">
-          <label>Descripción (opcional)</label>
-          <textarea rows="2" value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} />
+          <label>Observación (opcional)</label>
+          <textarea rows="2" value={form.descripcion} onChange={(e) => setForm({ ...form, descripcion: e.target.value })} placeholder="Ej: caja azul, segundo estante desde abajo" />
         </div>
-
-        <div style={{ display: 'flex', gap: 16, alignItems: 'flex-start' }}>
-          <div className="field" style={{ flex: 1 }}>
-            <label>Foto (opcional)</label>
-            <input type="file" accept="image/png, image/jpeg" onChange={manejarFoto} />
-          </div>
-          {fotoBase64 && (
-            <div className="field">
-              <label>Vista previa</label>
-              <img src={fotoBase64} alt="Foto" style={{ maxWidth: 140, maxHeight: 100, border: '1px solid var(--border)', borderRadius: 6, padding: 4 }} />
-            </div>
-          )}
-        </div>
-
-        {CONFIG.activos.mostrarCostoEnFormulario && (
-          <div className="field" style={{ maxWidth: 240 }}>
-            <label>Costo / valor en {CONFIG.regional.moneda.simbolo} (opcional)</label>
-            <input type="number" min="0" step={CONFIG.regional.pasoPrecio} value={form.costo} onChange={(e) => setForm({ ...form, costo: e.target.value })} />
-            <div className="hint">No se muestra en la ficha pública del QR — solo lo ve quien esté logueado en el sistema.</div>
-          </div>
-        )}
 
         {error && <div className="error-text">{error}</div>}
         <div className="modal-actions">
@@ -3076,51 +3071,55 @@ function ActivoForm({ activo, usuario, depositos, tiposActivo, pisos, racks, fil
   );
 }
 
-function QRActivoModal({ activo, configuracion, onClose }) {
+function QRUbicacionModal({ ubicacion, insumo, configuracion, onClose }) {
   const [qrDataUrl, setQrDataUrl] = useState('');
-  const url = `${urlBaseActivos()}?id=${activo.id}`;
+  const url = urlFichaUbicacion(ubicacion.id);
 
   useEffect(() => {
     generarQRDataURL(url, 220).then(setQrDataUrl);
   }, [url]);
 
   return (
-    <Modal title={`QR — ${activo.nombre}`} onClose={onClose}>
-      <div className="hint" style={{ marginBottom: 10, fontFamily: 'var(--font-mono)', fontSize: 13 }}>Código: {activo.codigo || '-'}</div>
-      {activo.fotoBase64 && (
-        <div style={{ textAlign: 'center', marginBottom: 12 }}>
-          <img src={activo.fotoBase64} alt={activo.nombre} style={{ maxWidth: '100%', maxHeight: 160, borderRadius: 8, border: '1px solid var(--border)' }} />
-        </div>
-      )}
+    <Modal title={`QR — ${insumo ? insumo.nombre : ubicacion.articuloNombre}`} onClose={onClose}>
+      <div className="hint" style={{ marginBottom: 4, fontFamily: 'var(--font-mono)', fontSize: 13 }}>Código: {ubicacion.codigo || '-'}</div>
+      <div className="hint" style={{ marginBottom: 10 }}>{textoUbicacion(ubicacion)}</div>
       <div style={{ textAlign: 'center', marginBottom: 14 }}>
         {qrDataUrl ? <img src={qrDataUrl} alt="QR" style={{ width: 200, height: 200 }} /> : <div style={{ height: 200 }} />}
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 8, wordBreak: 'break-all' }}>{url}</div>
       </div>
       <div className="modal-actions">
         <button className="btn btn-outline" onClick={onClose}>Cerrar</button>
-        <button className="btn btn-primary" onClick={() => exportarFichaActivoPDF(activo, configuracion)}>Descargar ficha PDF</button>
+        <button className="btn btn-primary" onClick={() => exportarFichaUbicacionPDF(ubicacion, insumo, configuracion)}>Descargar ficha PDF</button>
       </div>
     </Modal>
   );
 }
 
-function ActivosView({ usuario, activos, depositos, tiposActivo, pisos, racks, filas, columnas, configuracion }) {
-  const [modal, setModal] = useState(null); // null | 'nuevo' | activo
+function UbicacionesView({ usuario, ubicaciones, insumos, depositos, pisos, racks, filas, columnas, configuracion }) {
+  const [modal, setModal] = useState(null); // null | 'nuevo' | ubicacion
   const [modalQR, setModalQR] = useState(null);
+  const [verFoto, setVerFoto] = useState(null);
   const [seleccionados, setSeleccionados] = useState(new Set());
-  const [filtroTipo, setFiltroTipo] = useState('');
+  const [busqueda, setBusqueda] = useState('');
   const [filtroDeposito, setFiltroDeposito] = useState('');
-  const [filtroEstado, setFiltroEstado] = useState('');
 
-  const puedeEscribir = tienePermiso(usuario.rol, 'gestionarActivos');
-  const puedeEliminar = tienePermiso(usuario.rol, 'eliminarActivos');
+  const puedeEscribir = tienePermiso(usuario.rol, 'gestionarUbicaciones');
+  const puedeEliminar = tienePermiso(usuario.rol, 'eliminarUbicaciones');
   const depositosVisiblesList = depositosVisibles(usuario, depositos);
+  const insumosPorId = useMemo(() => Object.fromEntries(insumos.map((i) => [i.id, i])), [insumos]);
 
-  const visibles = activos
-    .filter((a) => puedeVerDeposito(usuario, a.depositoId))
-    .filter((a) => !filtroTipo || a.tipoId === filtroTipo)
-    .filter((a) => !filtroDeposito || a.depositoId === filtroDeposito)
-    .filter((a) => !filtroEstado || a.estado === filtroEstado);
+  // Se muestra el nombre/foto ACTUAL del artículo (por si lo renombraron)
+  const nombreArticulo = (u) => (insumosPorId[u.articuloId] || {}).nombre || u.articuloNombre;
+
+  const visibles = ubicaciones
+    .filter((u) => puedeVerDeposito(usuario, u.depositoId))
+    .filter((u) => !filtroDeposito || u.depositoId === filtroDeposito)
+    .filter((u) => {
+      if (!busqueda) return true;
+      const t = busqueda.toLowerCase();
+      return [nombreArticulo(u), u.codigo, textoUbicacion(u), u.descripcion].some((v) => (v || '').toLowerCase().includes(t));
+    })
+    .sort((a, b) => nombreArticulo(a).localeCompare(nombreArticulo(b)) || textoUbicacion(a).localeCompare(textoUbicacion(b)));
 
   function toggleSeleccion(id) {
     setSeleccionados((s) => {
@@ -3130,97 +3129,93 @@ function ActivosView({ usuario, activos, depositos, tiposActivo, pisos, racks, f
     });
   }
 
-  async function eliminar(a) {
-    if (!confirm(`¿Eliminar "${a.nombre}"? Esta acción no se puede deshacer.`)) return;
-    await db.collection('activos').doc(a.id).delete();
+  function toggleTodos() {
+    setSeleccionados((s) => (s.size === visibles.length ? new Set() : new Set(visibles.map((u) => u.id))));
+  }
+
+  async function eliminar(u) {
+    if (!confirm(`¿Quitar ${L.el('ubicacion')} ${u.codigo} de "${nombreArticulo(u)}"? El ${L.sl('insumo')} y su stock no se tocan.`)) return;
+    await db.collection('ubicaciones').doc(u.id).delete();
   }
 
   async function imprimirSeleccionados() {
-    const lista = visibles.filter((a) => seleccionados.has(a.id));
+    const lista = visibles.filter((u) => seleccionados.has(u.id));
     if (lista.length === 0) return;
-    await exportarPlanchaQRPDF(lista, configuracion);
+    await exportarEtiquetasQRPDF(lista, insumosPorId, configuracion);
   }
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1>{L.p('activo')}</h1>
-          <p>Bienes físicos (muebles, equipos, etc.) con ubicación y QR para rastrearlos.</p>
+          <h1>{L.p('ubicacion')}</h1>
+          <p>Dónde está guardado físicamente cada {L.sl('insumo')} ({['deposito', ...nivelesUbicacion().map((n) => n.clave)].map((k) => L.s(k)).join(' / ')}), con etiqueta QR.</p>
         </div>
         <div style={{ display: 'flex', gap: 8 }}>
           {seleccionados.size > 0 && (
             <button className="btn btn-outline" onClick={imprimirSeleccionados}>Imprimir QR ({seleccionados.size})</button>
           )}
-          {puedeEscribir && <button className="btn btn-accent" onClick={() => setModal('nuevo')}>+ {L.nuevo('activo')}</button>}
+          {puedeEscribir && <button className="btn btn-accent" onClick={() => setModal('nuevo')}>+ Asignar {L.sl('ubicacion')}</button>}
         </div>
       </div>
 
       <div className="filters-row">
-        <select value={filtroTipo} onChange={(e) => setFiltroTipo(e.target.value)}>
-          <option value="">Todos los tipos</option>
-          {tiposActivo.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-        </select>
+        <input placeholder={`Buscar ${L.sl('insumo')}, código o lugar...`} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
         <select value={filtroDeposito} onChange={(e) => setFiltroDeposito(e.target.value)}>
           <option value="">{L.todos('deposito')}</option>
           {depositosVisiblesList.map((d) => <option key={d.id} value={d.id}>{d.nombre}</option>)}
         </select>
-        <select value={filtroEstado} onChange={(e) => setFiltroEstado(e.target.value)}>
-          <option value="">Todos los estados</option>
-          {ESTADOS_ACTIVO.map((e) => <option key={e} value={e}>{ESTADO_LABELS[e]}</option>)}
-        </select>
       </div>
 
       <div className="table-wrap">
-        {visibles.length === 0 ? <EmptyState text={L.ninguno('activo')} /> : (
+        {visibles.length === 0 ? (
+          <EmptyState text={ubicaciones.length === 0 ? `Todavía no se asignó ninguna ${L.sl('ubicacion')}. Usá "+ Asignar ${L.sl('ubicacion')}" y elegí ${L.un('insumo')} ya creado.` : 'No hay resultados para ese filtro.'} />
+        ) : (
           <table>
             <thead>
               <tr>
-                <th></th><th></th><th>Código</th><th>Nombre</th><th>Tipo</th><th>Cantidad</th><th>Ubicación</th><th>Estado</th><th></th>
+                <th><input type="checkbox" checked={seleccionados.size > 0 && seleccionados.size === visibles.length} onChange={toggleTodos} title="Seleccionar todas" /></th>
+                <th></th><th>Código</th><th>{L.s('insumo')}</th><th>Cantidad</th><th>{L.s('ubicacion')}</th><th>Observación</th><th></th>
               </tr>
             </thead>
             <tbody>
-              {visibles.map((a) => (
-                <tr key={a.id}>
-                  <td><input type="checkbox" checked={seleccionados.has(a.id)} onChange={() => toggleSeleccion(a.id)} /></td>
-                  <td>
-                    {a.fotoBase64 ? (
-                      <img src={a.fotoBase64} alt={a.nombre} style={{ width: 36, height: 36, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)' }} />
-                    ) : (
-                      <div style={{ width: 36, height: 36, borderRadius: 6, background: '#F0F1F5' }} />
-                    )}
-                  </td>
-                  <td className="qty" style={{ fontSize: 12 }}>{a.codigo || '-'}</td>
-                  <td>{a.nombre}</td>
-                  <td>{a.tipoNombre || '-'}</td>
-                  <td className="qty">{a.cantidad}</td>
-                  <td style={{ fontSize: 12.5 }}>
-                    {textoUbicacion(a)}
-                  </td>
-                  <td>
-                    <span className={`bin-tag ${claseEstadoActivo(a.estado)}`}>{estadoActivo(a.estado).etiqueta}</span>
-                  </td>
-                  <td style={{ display: 'flex', gap: 6 }}>
-                    <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setModalQR(a)}>QR</button>
-                    {puedeEscribir && <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setModal(a)}>Editar</button>}
-                    {puedeEliminar && <button className="btn btn-danger" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => eliminar(a)}>Eliminar</button>}
-                  </td>
-                </tr>
-              ))}
+              {visibles.map((u) => {
+                const ins = insumosPorId[u.articuloId];
+                const paraMiniatura = ins || { nombre: u.articuloNombre, fotoMini: u.articuloFotoMini };
+                return (
+                  <tr key={u.id}>
+                    <td><input type="checkbox" checked={seleccionados.has(u.id)} onChange={() => toggleSeleccion(u.id)} /></td>
+                    <td style={{ width: 48 }}>
+                      <MiniaturaArticulo insumo={paraMiniatura} onClick={ins && ins.fotoMini ? () => setVerFoto(ins) : undefined} />
+                    </td>
+                    <td className="qty" style={{ fontSize: 12 }}>{u.codigo || '-'}</td>
+                    <td>{nombreArticulo(u)}{!ins && <span className="role-badge" style={{ marginLeft: 6 }}>eliminado del catálogo</span>}</td>
+                    <td className="qty">{u.cantidad != null ? `${u.cantidad} ${(ins && ins.unidadMedida) || u.articuloUnidad || ''}` : '-'}</td>
+                    <td style={{ fontSize: 12.5 }}>{textoUbicacion(u)}</td>
+                    <td style={{ fontSize: 12.5 }}>{u.descripcion || '-'}</td>
+                    <td style={{ display: 'flex', gap: 6 }}>
+                      <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setModalQR(u)}>QR</button>
+                      {puedeEscribir && puedeOperarDeposito(usuario, u.depositoId) && <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setModal(u)}>Editar</button>}
+                      {puedeEliminar && <button className="btn btn-danger" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => eliminar(u)}>Quitar</button>}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}
       </div>
 
       {modal && (
-        <ActivoForm
-          activo={modal === 'nuevo' ? null : modal}
-          usuario={usuario} depositos={depositos}
-          tiposActivo={tiposActivo} pisos={pisos} racks={racks} filas={filas} columnas={columnas}
+        <UbicacionForm
+          ubicacion={modal === 'nuevo' ? null : modal}
+          usuario={usuario} insumos={insumos} depositos={depositos} ubicaciones={ubicaciones}
+          pisos={pisos} racks={racks} filas={filas} columnas={columnas}
           onClose={() => setModal(null)}
         />
       )}
-      {modalQR && <QRActivoModal activo={modalQR} configuracion={configuracion} onClose={() => setModalQR(null)} />}
+      {modalQR && <QRUbicacionModal ubicacion={modalQR} insumo={insumosPorId[modalQR.articuloId]} configuracion={configuracion} onClose={() => setModalQR(null)} />}
+      {verFoto && <FotoArticuloModal insumo={verFoto} onClose={() => setVerFoto(null)} />}
     </div>
   );
 }
@@ -3930,8 +3925,7 @@ function AppShell({ authUser, configuracion }) {
   const [depositos, setDepositos] = useState([]);
   const [categorias, setCategorias] = useState([]);
   const [sectores, setSectores] = useState([]);
-  const [activos, setActivos] = useState([]);
-  const [tiposActivo, setTiposActivo] = useState([]);
+  const [ubicaciones, setUbicaciones] = useState([]);
   const [pisos, setPisos] = useState([]);
   const [racks, setRacks] = useState([]);
   const [filas, setFilas] = useState([]);
@@ -3980,37 +3974,31 @@ function AppShell({ authUser, configuracion }) {
   }, []);
 
   useEffect(() => {
-    if (!moduloActivo('activos')) return undefined;
-    const unsub = db.collection('activos').orderBy('nombre').onSnapshot((snap) => setActivos(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
+    if (!moduloActivo('ubicaciones')) return undefined;
+    const unsub = db.collection('ubicaciones').onSnapshot((snap) => setUbicaciones(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     return unsub;
   }, []);
 
   useEffect(() => {
-    if (!moduloActivo('activos')) return undefined;
-    const unsub = db.collection('tiposActivo').orderBy('nombre').onSnapshot((snap) => setTiposActivo(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
-    return unsub;
-  }, []);
-
-  useEffect(() => {
-    if (!moduloActivo('activos')) return undefined;
+    if (!moduloActivo('ubicaciones')) return undefined;
     const unsub = db.collection('pisos').orderBy('nombre').onSnapshot((snap) => setPisos(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     return unsub;
   }, []);
 
   useEffect(() => {
-    if (!moduloActivo('activos')) return undefined;
+    if (!moduloActivo('ubicaciones')) return undefined;
     const unsub = db.collection('racks').orderBy('nombre').onSnapshot((snap) => setRacks(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     return unsub;
   }, []);
 
   useEffect(() => {
-    if (!moduloActivo('activos')) return undefined;
+    if (!moduloActivo('ubicaciones')) return undefined;
     const unsub = db.collection('filas').orderBy('nombre').onSnapshot((snap) => setFilas(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     return unsub;
   }, []);
 
   useEffect(() => {
-    if (!moduloActivo('activos')) return undefined;
+    if (!moduloActivo('ubicaciones')) return undefined;
     const unsub = db.collection('columnas').orderBy('nombre').onSnapshot((snap) => setColumnas(snap.docs.map((d) => ({ id: d.id, ...d.data() }))));
     return unsub;
   }, []);
@@ -4050,8 +4038,8 @@ function AppShell({ authUser, configuracion }) {
   // Ruteo: solo se abre una vista si el módulo está habilitado para la empresa
   // y el rol del usuario tiene permiso (ver NAV_ITEMS / vistaPermitida).
   const vistaActual = vistaPermitida(vista, usuario) ? vista : 'dashboard';
-  const props = { usuario, insumos, depositos, sectores, proveedores, categorias, stock, configuracion };
-  const activosProps = { activos, tiposActivo, pisos, racks, filas, columnas };
+  const props = { usuario, insumos, depositos, sectores, proveedores, categorias, stock, configuracion, ubicaciones };
+  const ubicacionesProps = { pisos, racks, filas, columnas };
 
   let contenido;
   switch (vistaActual) {
@@ -4064,8 +4052,8 @@ function AppShell({ authUser, configuracion }) {
     case 'reportes': contenido = <ReportesView {...props} />; break;
     case 'tomaInventario': contenido = <TomaInventarioView {...props} />; break;
     case 'ajusteInventario': contenido = <AjusteInventarioView {...props} />; break;
-    case 'activos': contenido = <ActivosView {...props} {...activosProps} />; break;
-    case 'catalogosActivos': contenido = <CatalogosActivosView {...props} {...activosProps} />; break;
+    case 'ubicaciones': contenido = <UbicacionesView {...props} {...ubicacionesProps} />; break;
+    case 'catalogosUbicacion': contenido = <CatalogosUbicacionView {...props} {...ubicacionesProps} />; break;
     case 'usuarios': contenido = <UsuariosView depositos={depositos} />; break;
     case 'configuracion': contenido = <ConfiguracionView configuracion={configuracion} />; break;
     default: contenido = <DashboardView {...props} />;

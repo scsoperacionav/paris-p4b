@@ -292,7 +292,7 @@ Sin un sistema de build ni tags de git obligatorio, el versionado se lleva
 
 La versión 2 separa **motor** y **configuración**:
 
-- **Motor** (igual para todos): `index.html`, `activo.html`, `js/`, `css/`,
+- **Motor** (igual para todos): `index.html`, `ubicacion.html`, `js/`, `css/`,
   `firestore.rules`, `scripts/`, `tools/`, `docs/`. Vive en el repo plantilla.
 - **Configuración** (propia de cada empresa): `config/empresa.config.js`,
   `config/manifest.json`, `config/icon-*.png`, `.firebaserc`. Solo existe en

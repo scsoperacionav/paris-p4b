@@ -1,8 +1,8 @@
 {
   "name": "Fichas — Paris",
   "short_name": "Paris",
-  "description": "Escaneo de QR y ficha de bienes de Paris",
-  "start_url": "../activo.html",
+  "description": "Etiquetas QR de ubicación de artículos de Paris",
+  "start_url": "../ubicacion.html",
   "scope": "../",
   "display": "standalone",
   "background_color": "#101B33",

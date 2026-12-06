@@ -11,7 +11,7 @@
 //   secondaryAuth   → instancia secundaria (para crear usuarios sin cerrar sesión)
 //   L               → textos configurables (L.s('deposito') → "Depósito", etc.)
 //   moduloActivo(id), formatMoneda(n), formatFecha(ts), formatFechaCorta(d),
-//   hoyISO(), estadoActivo(id)
+//   hoyISO(), nivelesUbicacion()
 //
 // Este archivo es igual para TODAS las empresas: no se edita por empresa.
 // ============================================================================
@@ -45,7 +45,7 @@
     tema: { primario: '#101B33', acento: '#C77D14' },
     modulos: {
       compras: true, proveedores: true, sectores: true, reportes: true,
-      tomaInventario: true, ajusteInventario: true, activos: true,
+      tomaInventario: true, ajusteInventario: true, ubicaciones: true,
     },
     movimientos: {
       entradaManual: undefined,
@@ -59,7 +59,7 @@
       deposito: { singular: 'Depósito', plural: 'Depósitos', genero: 'm' },
       sector: { singular: 'Sector', plural: 'Sectores', genero: 'm' },
       proveedor: { singular: 'Origen', plural: 'Orígenes', genero: 'm' },
-      activo: { singular: 'Activo', plural: 'Activos', genero: 'm' },
+      ubicacion: { singular: 'Ubicación', plural: 'Ubicaciones', genero: 'f' },
       categoria: { singular: 'Categoría', plural: 'Categorías', genero: 'f' },
     },
     insumos: {
@@ -67,21 +67,16 @@
       unidadPorDefecto: 'unidad',
       factorAlertaMedia: 1.5,
     },
-    activos: {
-      prefijoCodigo: 'ACT',
+    // Ubicaciones físicas de los artículos (Depósito → Piso → Rack → Fila → Columna)
+    ubicaciones: {
+      prefijoCodigo: 'UBI',
       digitosCodigo: 5,
-      estados: [
-        { id: 'activo', etiqueta: 'Activo', nivel: 'ok' },
-        { id: 'mantenimiento', etiqueta: 'En mantenimiento', nivel: 'medio' },
-        { id: 'baja', etiqueta: 'De baja', nivel: 'bajo' },
-      ],
-      ubicacion: {
+      niveles: {
         piso: { habilitado: true, singular: 'Piso', plural: 'Pisos', genero: 'm', ejemplo: 'Ej: Planta baja, Piso 1' },
         rack: { habilitado: true, singular: 'Rack', plural: 'Racks', genero: 'm', ejemplo: 'Ej: Rack A' },
         fila: { habilitado: true, singular: 'Fila', plural: 'Filas', genero: 'f', ejemplo: 'Ej: Fila 3' },
         columna: { habilitado: true, singular: 'Columna', plural: 'Columnas', genero: 'f', ejemplo: 'Ej: Columna 2' },
       },
-      mostrarCostoEnFormulario: true,
     },
     roles: { etiquetas: {} },
   };
@@ -131,6 +126,17 @@
   }
 
   const crudo = window.APP_CONFIG;
+
+  // Compatibilidad con configs de la v2.2 o anteriores, donde el módulo se
+  // llamaba "activos" (bienes con QR). Desde la v2.3 es "ubicaciones".
+  if (crudo.modulos && crudo.modulos.ubicaciones === undefined && crudo.modulos.activos !== undefined) {
+    crudo.modulos.ubicaciones = crudo.modulos.activos;
+  }
+  if (crudo.activos && crudo.activos.ubicacion && !crudo.ubicaciones) {
+    crudo.ubicaciones = { niveles: crudo.activos.ubicacion };
+  }
+  if (crudo.modulos) delete crudo.modulos.activos;
+
   const cfg = mezclar(DEFAULTS, crudo);
 
   // Regional: preset del país + lo que pise la empresa
@@ -138,16 +144,10 @@
   const preset = PRESETS_PAIS[pais] || PRESETS_PAIS.PY;
   cfg.regional = mezclar(mezclar(preset, { pais }), crudo.regional || {});
 
-  // Textos: los niveles de ubicación de activos también son "términos"
-  Object.entries(cfg.activos.ubicacion).forEach(([clave, def]) => {
+  // Textos: los niveles de ubicación también son "términos" (L.s('rack')…)
+  Object.entries(cfg.ubicaciones.niveles).forEach(([clave, def]) => {
     cfg.textos[clave] = { singular: def.singular, plural: def.plural, genero: def.genero || 'm' };
   });
-
-  // "Tipo de activo" se arma con el nombre que la empresa le da a los activos
-  if (!crudo.textos || !crudo.textos.tipoActivo) {
-    const act = cfg.textos.activo;
-    cfg.textos.tipoActivo = { singular: `Tipo de ${act.singular.toLowerCase()}`, plural: `Tipos de ${act.singular.toLowerCase()}`, genero: 'm' };
-  }
 
   // Nombres por defecto
   cfg.empresa.nombre = cfg.empresa.nombre || 'Mi Empresa';
@@ -162,7 +162,6 @@
       console.warn('[config] modulos.compras requiere controlValores: true. Se desactiva Compras.');
     }
     cfg.modulos.compras = false;
-    cfg.activos.mostrarCostoEnFormulario = false;
   }
   if (cfg.modulos.compras && !cfg.modulos.proveedores) {
     console.warn('[config] modulos.compras requiere modulos.proveedores: se habilita proveedores automáticamente.');
@@ -243,7 +242,7 @@
     return cfg.modulos[id] !== false;
   };
 
-  // Textos configurables. Claves: insumo, deposito, sector, proveedor, activo,
+  // Textos configurables. Claves: insumo, deposito, sector, proveedor, ubicacion,
   // categoria, piso, rack, fila, columna.
   function termino(k) {
     return cfg.textos[k] || { singular: k, plural: k + 's', genero: 'm' };
@@ -290,11 +289,8 @@
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
 
-  window.estadoActivo = function (id) {
-    return cfg.activos.estados.find((e) => e.id === id) || { id, etiqueta: id || '-', nivel: 'ok' };
-  };
   window.nivelesUbicacion = function () {
-    return Object.entries(cfg.activos.ubicacion)
+    return Object.entries(cfg.ubicaciones.niveles)
       .filter(([, def]) => def.habilitado !== false)
       .map(([clave, def]) => ({ clave, ...def }));
   };

@@ -1,7 +1,7 @@
 // scripts/cargar-datos-base.js
 //
 // Carga masiva de los catálogos base de una empresa nueva: depósitos, sectores,
-// proveedores, categorías (con subcategorías) y, si usa activos, sus catálogos.
+// orígenes, categorías (con subcategorías) y, si usa ubicaciones, sus catálogos.
 //
 // Es seguro correrlo más de una vez: si ya existe algo con el mismo nombre, no
 // lo duplica (y a las categorías solo les agrega las subcategorías que falten).
@@ -26,8 +26,7 @@ const DATOS = {
     // "Limpieza": ["Pisos y superficies", "Higiene"],
     // "Cafetería": ["Insumos de café", "Vasos"],
   },
-  // Solo si la empresa usa el módulo de activos:
-  tiposActivo: [ /* "Silla", "Escritorio" */ ],
+  // Solo si la empresa usa el módulo de ubicaciones:
   pisos: [ /* "Planta baja", "Piso 1" */ ],
   racks: [ /* "Rack A", "Rack B" */ ],
   filas: [ /* "Fila 1", "Fila 2" */ ],
@@ -81,8 +80,8 @@ async function cargarDatosBase() {
   if (moduloActivo("sectores")) await cargarSimple("sectores", DATOS.sectores);
   if (moduloActivo("proveedores")) await cargarSimple("proveedores", DATOS.proveedores.map((p) => ({ ruc: "", telefono: "", email: "", direccion: "", ...p })));
   await cargarCategorias(DATOS.categorias);
-  if (moduloActivo("activos")) {
-    for (const col of ["tiposActivo", "pisos", "racks", "filas", "columnas"]) {
+  if (moduloActivo("ubicaciones")) {
+    for (const col of ["pisos", "racks", "filas", "columnas"]) {
       await cargarSimple(col, DATOS[col]);
     }
   }

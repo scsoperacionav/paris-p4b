@@ -29,7 +29,7 @@ Obligatorios: `apiKey`, `authDomain`, `projectId`, `appId`.
 | Valor | Comportamiento |
 |---|---|
 | `false` (**default**) | **Solo stock físico.** Se controlan cantidades. **Ingreso** = producto + cantidad + origen (+ documento opcional). **Salida** = producto + cantidad + sector/departamento que recibe + persona. No aparecen precios, costos, gastos ni el módulo Compras. El reporte por sector muestra **cantidades entregadas**. |
-| `true` | Además: Compras con factura y precio, costo promedio ponderado, gasto por salida, reporte "Gasto por sector" y costo de activos. |
+| `true` | Además: Compras con factura y precio, costo promedio ponderado, gasto por salida y reporte "Gasto por sector". |
 
 Con `false`, el origen del ingreso se elige del catálogo de **Proveedores**
 (si el módulo está activo y hay alguno cargado) o se escribe a mano.
@@ -63,7 +63,7 @@ regional: { pais: 'PY', moneda: { codigo: 'USD', simbolo: 'US$', decimales: 2 } 
 
 ## `modulos`
 `compras`, `proveedores`, `sectores`, `reportes`, `tomaInventario`,
-`ajusteInventario`, `activos` — `true`/`false`. Lo apagado desaparece del menú
+`ajusteInventario`, `ubicaciones` — `true`/`false`. Lo apagado desaparece del menú
 y no se consulta en Firestore.
 
 Reglas automáticas:
@@ -73,7 +73,7 @@ Reglas automáticas:
   si no, no habría forma de ingresar mercadería.
 - Con `sectores: false` las salidas no piden sector y se ocultan columnas,
   filtros y el reporte "Gasto por sector".
-- Con `activos: false` la ficha pública `activo.html` responde "módulo no habilitado".
+- Con `ubicaciones: false` la ficha pública `ubicacion.html` responde "módulo no habilitado".
 
 ## `movimientos`
 
@@ -90,7 +90,7 @@ Cómo llama la empresa a cada cosa. Solo cambia lo que se **muestra**; las
 colecciones de Firestore siempre se llaman igual (`insumos`, `depositos`…).
 
 Claves: `insumo` (default **Artículo**), `deposito` (Depósito), `sector` (Sector),
-`proveedor` (default **Origen**), `activo` (Activo), `categoria` (Categoría),
+`proveedor` (default **Origen**), `ubicacion` (Ubicación), `categoria` (Categoría),
 cada una con `{ singular, plural, genero: 'm' | 'f' }`. El género se usa para
 "Nuevo/Nueva", "Todos los/Todas las", etc.
 
@@ -110,17 +110,32 @@ textos: {
 | `unidadPorDefecto` | `unidad` (se usa al crear insumos desde Compras/Entradas) |
 | `factorAlertaMedia` | `1.5` — alerta amarilla entre mínimo y mínimo × factor |
 
-## `activos`
+## `ubicaciones`
+
+Dónde está guardado físicamente cada artículo. Cada ubicación une **un
+artículo ya creado** con un lugar: Depósito → Piso → Rack → Fila → Columna,
+más cantidad (opcional) y observación. Un artículo puede tener varias.
+La foto es la del artículo. Cada ubicación tiene código y etiqueta QR.
 
 | Campo | Default | Uso |
 |---|---|---|
-| `prefijoCodigo` / `digitosCodigo` | `ACT` / `5` | `ACT-00001`. Cambiarlo no renumera los ya creados. |
-| `estados` | activo / mantenimiento / baja | Lista de `{ id, etiqueta, nivel: 'ok'\|'medio'\|'bajo' }` (el nivel da el color). El primero es el default. |
-| `ubicacion` | piso, rack, fila, columna | Cada nivel: `{ habilitado, singular, plural, genero, ejemplo }`. El depósito siempre está. |
-| `mostrarCostoEnFormulario` | `true` | Oculta el campo costo si la empresa no lo usa. |
+| `prefijoCodigo` / `digitosCodigo` | `UBI` / `5` | `UBI-00001`. Cambiarlo no renumera las ya creadas. |
+| `niveles` | piso, rack, fila, columna | Cada nivel: `{ habilitado, singular, plural, genero, ejemplo }`. El depósito siempre está. |
 
-> No borres un `id` de estado que ya tenga activos cargados: se seguirá
-> mostrando el id crudo. Mejor renombrar la `etiqueta`.
+Ejemplo — una empresa que solo usa estanterías y estantes:
+```js
+ubicaciones: {
+  niveles: {
+    piso:    { habilitado: false },
+    rack:    { singular: 'Estantería', plural: 'Estanterías', genero: 'f' },
+    fila:    { singular: 'Estante', plural: 'Estantes', genero: 'm' },
+    columna: { habilitado: false },
+  },
+},
+```
+
+> Hasta la v2.2 este módulo se llamaba "activos". Las configs viejas con
+> `modulos.activos` o `activos.ubicacion` se siguen leyendo.
 
 ## `roles.etiquetas`
 Cambia solo el **nombre** visible de cada rol:

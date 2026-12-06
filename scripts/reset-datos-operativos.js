@@ -4,8 +4,8 @@
 // una etapa de prueba).
 //
 // BORRA: insumos, categorías, depósitos, sectores, proveedores, stock,
-//        contadores (la numeración vuelve a empezar en 1) y, si INCLUIR_ACTIVOS
-//        es true, también activos y sus catálogos.
+//        contadores (la numeración vuelve a empezar en 1) y, si INCLUIR_UBICACIONES
+//        es true, también ubicaciones y sus catálogos.
 // NO TOCA: "usuarios" (roles, depósitos asignados) ni "configuracion" (logo y
 //          nombre). Tampoco las cuentas de Firebase Authentication.
 // NO PUEDE BORRAR (a propósito, las reglas lo impiden incluso al Admin):
@@ -21,11 +21,11 @@
 // 3. Pegá TODO este archivo, Enter.
 // 4. Te pide escribir el ID de la empresa (CONFIG.empresa.id) para confirmar.
 
-const INCLUIR_ACTIVOS = false; // <-- poné true para borrar también activos y sus catálogos
+const INCLUIR_UBICACIONES = false; // <-- poné true para borrar también ubicaciones y sus catálogos
 
 const COLECCIONES_A_BORRAR = [
   "insumos", "insumosFoto", "categorias", "depositos", "sectores", "proveedores", "stock", "contadores",
-  ...(INCLUIR_ACTIVOS ? ["activos", "activosCosto", "tiposActivo", "pisos", "racks", "filas", "columnas"] : []),
+  ...(INCLUIR_UBICACIONES ? ["ubicaciones", "pisos", "racks", "filas", "columnas"] : []),
 ];
 
 const COLECCIONES_PROTEGIDAS = ["movimientos", "facturasCompra", "salidas", "entradas", "ajustesInventario"];

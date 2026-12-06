@@ -58,7 +58,7 @@ Sin Node: copiá `config/empresa.config.ejemplo.js` como `config/empresa.config.
 completalo a mano, y copiá `icons/*.png` a `config/`. (El `manifest.json` es
 opcional: solo hace falta para instalar la ficha del QR como app.)
 
-Para ajustes finos (estados de activos, unidades de medida, permisos de stock
+Para ajustes finos (niveles de ubicación, unidades de medida, permisos de stock
 negativo, etc.) ver [PERSONALIZAR.md](PERSONALIZAR.md).
 
 ## 4. Reglas de seguridad
@@ -107,7 +107,7 @@ Entrá con el Admin y cargá, en orden:
    `scripts/cargar-datos-base.js` (instrucciones dentro del archivo).
 3. **Insumos** y stock existente — en bloque con `scripts/cargar-stock-inicial.js`.
 4. **Usuarios** del equipo, con su rol (y depósitos si son Encargados).
-5. Si usa activos: **Catálogos de Activos** (tipos y ubicaciones), después los activos.
+5. Si usa ubicaciones: **Catálogos de ubicación** (pisos, racks, filas, columnas) y después **Ubicaciones**: a cada artículo se le asigna dónde está guardado.
 
 ## Checklist rápido
 

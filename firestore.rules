@@ -1,5 +1,5 @@
 // Reglas de seguridad de Firestore — Control de Stock (versión genérica multi-empresa)
-// Corresponde a la versión de la app: v2.2.0 (ver CHANGELOG.md) — nuevo: insumosFoto
+// Corresponde a la versión de la app: v2.3.0 (ver CHANGELOG.md) — nuevo: ubicaciones; se quitan activos
 //
 // Son LAS MISMAS para todas las empresas: cada empresa tiene su propio
 // proyecto de Firebase y se publican ahí (Firebase Console o
@@ -79,8 +79,9 @@ service cloud.firestore {
     }
 
     // ---------- FOTOS DE ARTÍCULOS (imagen grande; la miniatura vive en el insumo) ----------
+    // Lectura pública: la ficha del QR de una ubicación muestra la foto del artículo.
     match /insumosFoto/{insumoId} {
-      allow read: if isSignedIn();
+      allow read: if true;
       allow write: if isAdminOrSupervisor();
     }
 
@@ -164,11 +165,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // ---------- CATÁLOGOS DE ACTIVOS (tipos, pisos, racks, filas, columnas) ----------
-    match /tiposActivo/{id} {
-      allow read: if isSignedIn();
-      allow write: if isAdminOrSupervisor();
-    }
+    // ---------- CATÁLOGOS DE UBICACIÓN (pisos, racks, filas, columnas) ----------
     match /pisos/{id} {
       allow read: if isSignedIn();
       allow write: if isAdminOrSupervisor();
@@ -186,26 +183,17 @@ service cloud.firestore {
       allow write: if isAdminOrSupervisor();
     }
 
-    // ---------- ACTIVOS (muebles, sillas, cortinas, etc.) ----------
-    // LECTURA PÚBLICA A PROPÓSITO: la página del QR (activo.html) se abre sin
-    // login desde el celular de cualquiera que escanee el código. Por eso acá
-    // solo viven los datos que está bien que cualquiera con el QR pueda ver.
-    // El costo/valor NO vive en este documento (ver "activosCosto" abajo).
-    match /activos/{activoId} {
+    // ---------- UBICACIONES (dónde está guardado cada artículo) ----------
+    // LECTURA PÚBLICA A PROPÓSITO: la etiqueta QR (ubicacion.html) se abre sin
+    // login desde cualquier celular. Solo contiene artículo, lugar y cantidad;
+    // nunca poner acá datos sensibles.
+    match /ubicaciones/{ubicacionId} {
       allow read: if true;
       allow create, update: if esUsuarioActivo() && (
         isAdminOrSupervisor() ||
         (isEncargado() && request.resource.data.depositoId in depositosAsignados())
       );
-      allow delete: if isAdmin();
-    }
-
-    // Costo/valor del activo, en un documento APARTE con el mismo ID, de
-    // lectura restringida — así queda realmente oculto para quien solo tiene
-    // el link del QR, no solo oculto "a nivel de pantalla".
-    match /activosCosto/{activoId} {
-      allow read: if isSignedIn();
-      allow write: if esUsuarioActivo() && isAdminOrSupervisor();
+      allow delete: if esUsuarioActivo() && isAdminOrSupervisor();
     }
 
     // ---------- CONFIGURACION (logo, nombre de empresa) ----------

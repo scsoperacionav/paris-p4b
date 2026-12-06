@@ -40,7 +40,7 @@ window.APP_CONFIG = {
     "reportes": true,
     "tomaInventario": true,
     "ajusteInventario": true,
-    "activos": true
+    "ubicaciones": true
   },
 
   textos: {},

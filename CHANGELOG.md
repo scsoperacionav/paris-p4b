@@ -3,6 +3,29 @@
 Todas las versiones y qué cambió en cada una. El número de versión visible en
 el pie del menú lateral de la app corresponde a la última entrada de acá.
 
+## [2.3.0] - 2026-12-06 — "Activos" pasa a ser "Ubicaciones"
+- El módulo **Activos** (bienes sueltos con su propia foto, tipo y estado) se
+  reemplaza por **Ubicaciones**: se elige un **artículo ya creado** y se le
+  asigna dónde está guardado (Depósito → Piso → Rack → Fila → Columna), con
+  cantidad opcional en ese lugar y observación.
+- La foto ya no se carga en este módulo: se usa la del artículo.
+- Un artículo puede tener varias ubicaciones; se avisa dónde más está y no se
+  permite repetir exactamente el mismo lugar.
+- Código por ubicación `UBI-00001` y etiqueta QR → nueva página pública
+  `ubicacion.html` (artículo, foto, lugar, cantidad). `activo.html` queda
+  como redirección para QR viejos.
+- Plancha de etiquetas QR (con nombre del artículo y lugar) y ficha PDF.
+- **Artículos**: nueva columna con la ubicación de cada uno; al renombrar o
+  cambiar la foto de un artículo se actualizan sus ubicaciones.
+- Menú: "Ubicaciones" y "Catálogos de ubicación" (sin "Tipos de activo").
+- Config: módulo `ubicaciones` y sección `ubicaciones.niveles` (las configs con
+  `modulos.activos` / `activos.ubicacion` se siguen leyendo).
+- Permisos: `gestionarUbicaciones` (Admin, Supervisor, Encargado en sus
+  depósitos), `eliminarUbicaciones` (Admin, Supervisor), `gestionarCatalogosUbicacion`.
+- `firestore.rules`: nueva colección `ubicaciones` (lectura pública), fotos de
+  artículos con lectura pública (para la ficha del QR); se quitan `activos`,
+  `activosCosto` y `tiposActivo` → **volver a publicar las reglas**.
+
 ## [2.2.0] - 2026-12-06 — Artículos con foto, "Origen" en lugar de "Proveedor"
 - Nombres por defecto: **"Artículo/Artículos"** (antes "Insumo") y
   **"Origen/Orígenes"** (antes "Proveedor"), en menú, formularios, reportes y

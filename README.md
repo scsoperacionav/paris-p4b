@@ -2,7 +2,7 @@
 
 App web de **control de stock físico**: ingresos (producto, cantidad y origen),
 salidas (cantidad y a qué sector/persona se entrega), depósitos, toma y ajuste
-de inventario y activos con QR. Opcionalmente (`controlValores: true`) también
+de inventario y **ubicación física** de cada artículo (rack/fila/columna) con etiqueta QR. Opcionalmente (`controlValores: true`) también
 compras con precio, costo promedio y gasto por sector. **Un mismo código para todas las empresas**: cada empresa
 tiene su propio repositorio y su propio proyecto de Firebase (su base de
 datos), y lo único que cambia entre una y otra es la carpeta `config/`.
@@ -11,7 +11,7 @@ datos), y lo único que cambia entre una y otra es la carpeta `config/`.
 - Hosting gratis en GitHub Pages.
 - Configurable por empresa: nombre, colores, país/moneda, módulos, nombres de
   las cosas ("Insumos" vs "Productos", "Depósitos" vs "Bodegas"), estados y
-  ubicaciones de activos, prefijo de códigos.
+  niveles de ubicación, prefijo de códigos.
 
 ## Cómo está pensado
 
@@ -25,7 +25,7 @@ datos), y lo único que cambia entre una y otra es la carpeta `config/`.
 ```
 
 Lo que es **igual en todos los repos** (se actualiza desde la plantilla):
-`index.html`, `activo.html`, `js/`, `css/`, `firestore.rules`, `scripts/`, `tools/`, `docs/`.
+`index.html`, `ubicacion.html`, `js/`, `css/`, `firestore.rules`, `scripts/`, `tools/`, `docs/`.
 
 Lo que es **propio de cada empresa** (solo existe en su repo):
 
@@ -72,7 +72,8 @@ Como la plantilla **no tiene** archivos en `config/` propios de una empresa, el
 
 ```
 index.html                  App principal
-activo.html                 Ficha pública del activo (QR, sin login)
+ubicacion.html              Ficha pública de una ubicación (QR, sin login)
+activo.html                 Redirección a ubicacion.html (QR viejos, v2.2 o anterior)
 config/
   empresa.config.ejemplo.js Plantilla documentada de configuración
 js/
