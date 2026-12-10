@@ -10,7 +10,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 
 // Versión de la app: se actualiza a mano en cada tanda de cambios que se sube.
 // Ver CHANGELOG.md para el detalle de qué cambió en cada versión.
-const APP_VERSION = '2.4.0';
+const APP_VERSION = '2.6.0';
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -43,6 +43,21 @@ function encabezadoPDF(doc, configuracion, titulo) {
   doc.setFontSize(11);
   doc.text(titulo, 14, 23);
   return 29; // siguiente "y" libre
+}
+
+// Traduce los errores técnicos de Firebase a algo que el usuario entienda.
+function textoError(err, porDefecto) {
+  const codigo = err && err.code ? String(err.code) : '';
+  const msg = err && err.message ? String(err.message) : '';
+  if (codigo.includes('permission-denied') || /insufficient permissions/i.test(msg)) {
+    return 'La base de datos no permitió guardar (permisos). Si es la primera vez que usás esta función, '
+      + `probablemente falta publicar las reglas de la versión ${APP_VERSION} en Firebase (firestore.rules). `
+      + `También puede ser que tu rol o ${L.sl('deposito')} no lo permitan.`;
+  }
+  if (codigo.includes('unavailable') || /offline|network/i.test(msg)) {
+    return 'Sin conexión con la base de datos. Revisá internet y volvé a intentar.';
+  }
+  return msg || porDefecto;
 }
 
 function nuevaClave() {
@@ -527,7 +542,7 @@ function InsumoForm({ insumo, categorias, onClose }) {
       if (insumo) await sincronizarUbicacionesDeArticulo(insumoId);
       onClose();
     } catch (err) {
-      setError(err.message || 'No se pudo guardar.');
+      setError(textoError(err, 'No se pudo guardar.'));
       setGuardando(false);
     }
   }
@@ -1122,6 +1137,7 @@ async function anularMovimiento(movimiento, insumos, depositos, usuario) {
     operacionTipo: 'anulacion', operacionCodigo: codigo,
     referencia: movimiento.operacionCodigo || '',
   });
+  return codigo;
 }
 
 // Salida múltiple: una sola operación (un depósito, un sector) puede sacar varios
@@ -1211,7 +1227,7 @@ function RegistrarSalidaForm({ usuario, insumos, depositos, sectores, onClose })
 
       onClose(codigo);
     } catch (err) {
-      setError(err.message || 'No se pudo registrar la salida.');
+      setError(textoError(err, 'No se pudo registrar la salida.'));
     } finally {
       setGuardando(false);
     }
@@ -1339,6 +1355,7 @@ function SalidaDetalleModal({ salida, onClose }) {
         </table>
       </div>
       <div className="modal-actions">
+        <BotonComprobante tipo="salida" cabecera={salida} etiqueta="Imprimir comprobante" estilo={{ padding: '8px 14px', fontSize: 13 }} />
         <button className="btn btn-primary" onClick={onClose}>Cerrar</button>
       </div>
     </Modal>
@@ -1347,43 +1364,9 @@ function SalidaDetalleModal({ salida, onClose }) {
 
 // Genera un comprobante imprimible de la salida, con el detalle de insumos y un
 // espacio de firma al pie mostrando el sector/solicitante cargado en "Motivo".
-function exportarSalidaPDF(salida, configuracion) {
-  const doc = new jspdf.jsPDF();
-  let y = encabezadoPDF(doc, configuracion, `Comprobante de salida de stock${salida.codigo ? ' — ' + salida.codigo : ''}`) + 1;
-
-  doc.setFontSize(9);
-  doc.text(`Fecha: ${salida.fecha}`, 14, y);
-  doc.text(`${L.s('deposito')}: ${salida.depositoNombre}`, 90, y);
-  y += 5;
-  if (salida.sectorNombre) doc.text(`${L.s('sector')}: ${salida.sectorNombre}`, 14, y);
-  doc.text(`Registrado por: ${salida.usuarioNombre}`, 90, y);
-  y += 5;
-  if (salida.motivo) {
-    doc.text(`Motivo: ${salida.motivo}`, 14, y);
-    y += 5;
-  }
-  if (salida.solicitante) {
-    doc.text(`Entregado a: ${salida.solicitante}`, 14, y);
-    y += 5;
-  }
-  y += 4;
-
-  doc.autoTable({
-    startY: y,
-    head: [[L.s('insumo'), 'Cantidad']],
-    body: (salida.detalle || []).map((d) => [d.insumoNombre, d.cantidad]),
-    styles: { fontSize: 9 },
-    headStyles: { fillColor: colorPDF() },
-  });
-
-  const finalY = doc.lastAutoTable.finalY + 26;
-  doc.setFontSize(10);
-  doc.line(14, finalY, 110, finalY);
-  doc.text('Firma de quien recibe', 14, finalY + 5);
-  doc.setFontSize(9);
-  doc.text(salida.solicitante || salida.sectorNombre || '', 14, finalY + 11);
-
-  doc.save(`Salida_${salida.codigo ? salida.codigo + '_' : ''}${salida.fecha}_${slugArchivo(salida.sectorNombre || salida.depositoNombre)}.pdf`);
+// Se mantiene el nombre por compatibilidad; ahora usa el comprobante A4 común.
+function exportarSalidaPDF(salida) {
+  return imprimirComprobante('salida', salida);
 }
 
 function SalidasRegistradasTabla({ usuario, configuracion }) {
@@ -1544,7 +1527,7 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, proveedores, onClos
       });
       onClose(codigo);
     } catch (err) {
-      setError(err.message || 'No se pudo registrar el ingreso.');
+      setError(textoError(err, 'No se pudo registrar el ingreso.'));
     } finally {
       setGuardando(false);
     }
@@ -1700,6 +1683,7 @@ function EntradaDetalleModal({ entrada, onClose }) {
         </table>
       </div>
       <div className="modal-actions">
+        <BotonComprobante tipo="ingreso" cabecera={entrada} etiqueta="Imprimir comprobante" estilo={{ padding: '8px 14px', fontSize: 13 }} />
         <button className="btn btn-primary" onClick={onClose}>Cerrar</button>
       </div>
     </Modal>
@@ -1734,7 +1718,10 @@ function EntradasRegistradasTabla({ usuario }) {
                 <td className="qty">{(e.detalle || []).length}</td>
                 <td>{e.motivo || '-'}</td>
                 <td>{e.usuarioNombre}</td>
-                <td><button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVerEntrada(e)}>Ver</button></td>
+                <td style={{ display: 'flex', gap: 6 }}>
+                  <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVerEntrada(e)}>Ver</button>
+                  <BotonComprobante tipo="ingreso" cabecera={e} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -1861,17 +1848,11 @@ function PrestamoForm({ usuario, insumos, depositos, sectores, stock, onClose })
     try {
       const codigo = await siguienteCodigoOperacion('prestamo');
       const prestamoRef = db.collection('prestamos').doc();
-      const detalle = [];
-      for (const { insumo, cantidad } of Object.values(porArticulo)) {
-        await registrarMovimiento({
-          insumo, deposito, tipo: 'salida', cantidad, usuario, sector,
-          motivo: `Préstamo ${codigo}${cabecera.motivo ? ' - ' + cabecera.motivo : ''}`,
-          solicitante: cabecera.entregadoA.trim(),
-          esAjuste: true, // no es consumo: no genera gasto ni exige sector
-          operacionTipo: 'prestamo', operacionCodigo: codigo, prestamoId: prestamoRef.id,
-        });
-        detalle.push({ insumoId: insumo.id, insumoNombre: insumo.nombre, unidad: insumo.unidadMedida || '', cantidad, devuelto: 0 });
-      }
+      const detalle = Object.values(porArticulo).map(({ insumo, cantidad }) => (
+        { insumoId: insumo.id, insumoNombre: insumo.nombre, unidad: insumo.unidadMedida || '', cantidad, devuelto: 0 }
+      ));
+      // El préstamo se guarda ANTES de mover stock: si la base no lo permite
+      // (reglas sin publicar, permisos), falla acá y el stock queda intacto.
       await prestamoRef.set({
         codigo,
         depositoId: deposito.id, depositoNombre: deposito.nombre,
@@ -1882,9 +1863,18 @@ function PrestamoForm({ usuario, insumos, depositos, sectores, stock, onClose })
         usuarioId: usuario.uid, usuarioNombre: usuario.nombre || usuario.email,
         fechaRegistro: firebase.firestore.FieldValue.serverTimestamp(),
       });
+      for (const { insumo, cantidad } of Object.values(porArticulo)) {
+        await registrarMovimiento({
+          insumo, deposito, tipo: 'salida', cantidad, usuario, sector,
+          motivo: `Préstamo ${codigo}${cabecera.motivo ? ' - ' + cabecera.motivo : ''}`,
+          solicitante: cabecera.entregadoA.trim(),
+          esAjuste: true, // no es consumo: no genera gasto ni exige sector
+          operacionTipo: 'prestamo', operacionCodigo: codigo, prestamoId: prestamoRef.id,
+        });
+      }
       onClose(codigo);
     } catch (err) {
-      setError(err.message || 'No se pudo registrar el préstamo.');
+      setError(textoError(err, 'No se pudo registrar el préstamo.'));
     } finally {
       setGuardando(false);
     }
@@ -2021,26 +2011,12 @@ function DevolucionForm({ usuario, prestamosAbiertos, depositos, prestamoInicial
       const devolucionRef = db.collection('devoluciones').doc();
       const detalle = [];
       for (const x of lineas) {
-        await registrarMovimiento({
-          insumo: { id: x.l.insumoId, nombre: x.l.insumoNombre }, deposito,
-          tipo: 'entrada', cantidad: x.cantidad, usuario, esAjuste: true,
-          motivo: `Devolución ${codigo} del préstamo ${prestamo.codigo}`,
-          origen: cabecera.devueltoPor.trim() || prestamo.entregadoA || '',
-          referencia: prestamo.codigo,
-          sector: prestamo.sectorId ? { id: prestamo.sectorId, nombre: prestamo.sectorNombre } : null,
-          operacionTipo: 'devolucion', operacionCodigo: codigo, prestamoId: prestamo.id, devolucionId: devolucionRef.id,
-        });
         detalleFresco[x.i].devuelto = Number((Number(detalleFresco[x.i].devuelto || 0) + x.cantidad).toFixed(4));
         detalle.push({ insumoId: x.l.insumoId, insumoNombre: x.l.insumoNombre, unidad: x.l.unidad || '', cantidad: x.cantidad });
       }
-
       const completo = detalleFresco.every((l) => pendienteLinea(l) === 0);
-      await db.collection('prestamos').doc(prestamo.id).update({
-        detalle: detalleFresco,
-        estado: completo ? 'devuelto' : 'parcial',
-        abierto: !completo,
-        fechaUltimaDevolucion: cabecera.fecha,
-      });
+
+      // Primero los documentos (si la base no lo permite, falla acá sin tocar stock)
       await devolucionRef.set({
         codigo, prestamoId: prestamo.id, prestamoCodigo: prestamo.codigo,
         depositoId: prestamo.depositoId, depositoNombre: prestamo.depositoNombre,
@@ -2050,9 +2026,28 @@ function DevolucionForm({ usuario, prestamosAbiertos, depositos, prestamoInicial
         usuarioId: usuario.uid, usuarioNombre: usuario.nombre || usuario.email,
         fechaRegistro: firebase.firestore.FieldValue.serverTimestamp(),
       });
+      await db.collection('prestamos').doc(prestamo.id).update({
+        detalle: detalleFresco,
+        estado: completo ? 'devuelto' : 'parcial',
+        abierto: !completo,
+        fechaUltimaDevolucion: cabecera.fecha,
+      });
+
+      // Después el stock vuelve al depósito
+      for (const x of lineas) {
+        await registrarMovimiento({
+          insumo: { id: x.l.insumoId, nombre: x.l.insumoNombre }, deposito,
+          tipo: 'entrada', cantidad: x.cantidad, usuario, esAjuste: true,
+          motivo: `Devolución ${codigo} del préstamo ${prestamo.codigo}`,
+          origen: cabecera.devueltoPor.trim() || prestamo.entregadoA || '',
+          referencia: prestamo.codigo,
+          sector: prestamo.sectorId ? { id: prestamo.sectorId, nombre: prestamo.sectorNombre } : null,
+          operacionTipo: 'devolucion', operacionCodigo: codigo, prestamoId: prestamo.id, devolucionId: devolucionRef.id,
+        });
+      }
       onClose(codigo);
     } catch (err) {
-      setError(err.message || 'No se pudo registrar la devolución.');
+      setError(textoError(err, 'No se pudo registrar la devolución.'));
     } finally {
       setGuardando(false);
     }
@@ -2182,7 +2177,7 @@ function PrestamoDetalleModal({ prestamo, usuario, onDevolver, onClose }) {
       {devoluciones.length === 0 ? <div className="hint">Todavía no se devolvió nada.</div> : (
         <div className="table-wrap">
           <table>
-            <thead><tr><th>Código</th><th>Fecha</th><th>Devuelto por</th><th>Detalle</th><th>Observación</th></tr></thead>
+            <thead><tr><th>Código</th><th>Fecha</th><th>Devuelto por</th><th>Detalle</th><th>Observación</th><th></th></tr></thead>
             <tbody>
               {devoluciones.map((d) => (
                 <tr key={d.id}>
@@ -2191,6 +2186,7 @@ function PrestamoDetalleModal({ prestamo, usuario, onDevolver, onClose }) {
                   <td>{d.devueltoPor || '-'}</td>
                   <td style={{ fontSize: 12.5 }}>{(d.detalle || []).map((x) => `${x.cantidad} ${x.insumoNombre}`).join(', ')}</td>
                   <td style={{ fontSize: 12.5 }}>{d.observacion || '-'}</td>
+                  <td><BotonComprobante tipo="devolucion" cabecera={d} /></td>
                 </tr>
               ))}
             </tbody>
@@ -2199,6 +2195,7 @@ function PrestamoDetalleModal({ prestamo, usuario, onDevolver, onClose }) {
       )}
       <div className="modal-actions">
         <button className="btn btn-outline" onClick={onClose}>Cerrar</button>
+        <BotonComprobante tipo="prestamo" cabecera={prestamo} etiqueta="Imprimir comprobante" estilo={{ padding: '8px 14px', fontSize: 13 }} />
         {puedeDevolver && <button className="btn btn-primary" onClick={() => onDevolver(prestamo)}>Registrar devolución</button>}
       </div>
     </Modal>
@@ -2268,6 +2265,7 @@ function PrestamosTabla({ usuario, onDevolver }) {
                     <td><span className={`bin-tag ${sit.clase}`}>{sit.etiqueta}</span></td>
                     <td style={{ display: 'flex', gap: 6 }}>
                       <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVer(p)}>Ver</button>
+                      <BotonComprobante tipo="prestamo" cabecera={p} />
                       {p.abierto && tienePermiso(usuario.rol, 'registrarMovimiento') && puedeOperarDeposito(usuario, p.depositoId) && (
                         <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => onDevolver(p)}>Devolver</button>
                       )}
@@ -2332,6 +2330,630 @@ function PanelPrestamos({ usuario, prestamosAbiertos, onIrAPrestamos }) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Eliminar operaciones (solo Administrador)
+//
+// Borrar un movimiento no es solo quitar la fila: hay que devolver el stock a
+// como estaba y limpiar lo relacionado. Por eso se elimina la OPERACIÓN
+// completa (todas las líneas con el mismo código), junto con:
+//   - su cabecera (salida, ingreso, compra, ajuste, préstamo, devolución),
+//   - las anulaciones que se le hubieran hecho,
+//   - si es un préstamo: también sus devoluciones;
+//   - si es una devolución: se resta lo devuelto del préstamo (vuelve a quedar pendiente).
+// El stock se revierte línea por línea (entrada → resta, salida → suma).
+//
+// Cada eliminación queda registrada en "eliminaciones" (quién, cuándo, por
+// qué y copia de las líneas borradas), visible en la pestaña "Eliminados".
+// Movimientos viejos sin código (anteriores a la v2.4) se eliminan de a uno.
+// ---------------------------------------------------------------------------
+
+async function docsDonde(coleccion, campo, valor) {
+  const snap = await db.collection(coleccion).where(campo, '==', valor).get();
+  return snap.docs.map((d) => ({ id: d.id, ref: d.ref, ...d.data() }));
+}
+
+// Junta todo lo que se va a borrar a partir de un movimiento elegido.
+async function armarEliminacion(m) {
+  let movs = [];
+  const cabeceras = []; // { coleccion, id, codigo }
+  let prestamoAjustar = null; // { prestamo, devolucion } cuando se borra una devolución
+
+  if (m.operacionCodigo) {
+    movs = await docsDonde('movimientos', 'operacionCodigo', m.operacionCodigo);
+  } else {
+    movs = [{ ...m, ref: db.collection('movimientos').doc(m.id) }];
+  }
+
+  const tipo = m.operacionTipo;
+  const coleccionCabecera = { salida: 'salidas', ingreso: 'entradas', compra: 'facturasCompra', ajuste: 'ajustesInventario', devolucion: 'devoluciones' }[tipo];
+  if (coleccionCabecera && m.operacionCodigo) {
+    (await docsDonde(coleccionCabecera, 'codigo', m.operacionCodigo)).forEach((c) => cabeceras.push({ coleccion: coleccionCabecera, id: c.id, codigo: c.codigo }));
+  }
+
+  if (tipo === 'prestamo' && m.prestamoId) {
+    // Préstamo: se va todo lo del préstamo, incluidas sus devoluciones
+    const delPrestamo = await docsDonde('movimientos', 'prestamoId', m.prestamoId);
+    const ids = new Set(movs.map((x) => x.id));
+    delPrestamo.forEach((x) => { if (!ids.has(x.id)) movs.push(x); });
+    const prestamoSnap = await db.collection('prestamos').doc(m.prestamoId).get();
+    if (prestamoSnap.exists) cabeceras.push({ coleccion: 'prestamos', id: m.prestamoId, codigo: prestamoSnap.data().codigo });
+    (await docsDonde('devoluciones', 'prestamoId', m.prestamoId)).forEach((d) => cabeceras.push({ coleccion: 'devoluciones', id: d.id, codigo: d.codigo }));
+  }
+
+  if (tipo === 'devolucion' && m.prestamoId) {
+    const prestamoSnap = await db.collection('prestamos').doc(m.prestamoId).get();
+    if (prestamoSnap.exists) prestamoAjustar = { id: m.prestamoId, ...prestamoSnap.data() };
+  }
+
+  // Anulaciones hechas sobre estas líneas (si no, quedarían "anulando" algo que ya no existe)
+  const idsMovs = new Set(movs.map((x) => x.id));
+  for (const x of [...movs]) {
+    const anul = await docsDonde('movimientos', 'movimientoOriginalId', x.id);
+    anul.forEach((a) => { if (!idsMovs.has(a.id)) { movs.push(a); idsMovs.add(a.id); } });
+  }
+
+  // Efecto en el stock: lo inverso de cada línea
+  const efecto = {}; // stockId -> { insumoId, depositoId, insumoNombre, depositoNombre, delta }
+  movs.forEach((x) => {
+    const id = stockDocId(x.insumoId, x.depositoId);
+    efecto[id] = efecto[id] || { insumoId: x.insumoId, depositoId: x.depositoId, insumoNombre: x.insumoNombre, depositoNombre: x.depositoNombre, delta: 0 };
+    efecto[id].delta += x.tipo === 'entrada' ? -Number(x.cantidad) : Number(x.cantidad);
+  });
+  Object.values(efecto).forEach((e) => { e.delta = Number(e.delta.toFixed(4)); });
+
+  return { movs, cabeceras, prestamoAjustar, efecto };
+}
+
+async function ejecutarEliminacion(plan, m, motivo, usuario) {
+  const { movs, cabeceras, prestamoAjustar, efecto } = plan;
+
+  // 1. Stock + movimientos en una sola transacción (todo o nada)
+  await db.runTransaction(async (tx) => {
+    const lecturas = {};
+    for (const stockId of Object.keys(efecto)) {
+      lecturas[stockId] = await tx.get(db.collection('stock').doc(stockId));
+    }
+    for (const [stockId, e] of Object.entries(efecto)) {
+      if (e.delta === 0) continue;
+      const actual = lecturas[stockId].exists ? Number(lecturas[stockId].data().cantidad) || 0 : 0;
+      const nueva = Number((actual + e.delta).toFixed(4));
+      if (nueva < 0 && !CONFIG.movimientos.permitirStockNegativo) {
+        throw new Error(`No se puede eliminar: "${e.insumoNombre}" en ${e.depositoNombre} quedaría en ${nueva} (hoy hay ${actual}; ya se usó parte de lo que entró).`);
+      }
+      tx.set(db.collection('stock').doc(stockId), {
+        insumoId: e.insumoId, depositoId: e.depositoId, cantidad: nueva,
+        ultimaActualizacion: firebase.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
+    movs.forEach((x) => tx.delete(db.collection('movimientos').doc(x.id)));
+  });
+
+  // 2. Si se borró una devolución, el préstamo vuelve a quedar pendiente por esa cantidad
+  if (prestamoAjustar) {
+    const detalle = (prestamoAjustar.detalle || []).map((l) => ({ ...l }));
+    movs.filter((x) => x.operacionTipo === 'devolucion').forEach((x) => {
+      const linea = detalle.find((l) => l.insumoId === x.insumoId);
+      if (linea) linea.devuelto = Math.max(0, Number((Number(linea.devuelto || 0) - Number(x.cantidad)).toFixed(4)));
+    });
+    const algoDevuelto = detalle.some((l) => Number(l.devuelto || 0) > 0);
+    await db.collection('prestamos').doc(prestamoAjustar.id).update({
+      detalle, abierto: true, estado: algoDevuelto ? 'parcial' : 'pendiente',
+      fechaUltimaDevolucion: prestamoAjustar.fechaUltimaDevolucion || null,
+    });
+  }
+
+  // 3. Cabeceras
+  for (const c of cabeceras) {
+    await db.collection(c.coleccion).doc(c.id).delete();
+  }
+
+  // 4. Registro de auditoría
+  await db.collection('eliminaciones').add({
+    operacionCodigo: m.operacionCodigo || null,
+    operacionTipo: m.operacionTipo || null,
+    descripcion: m.operacionCodigo ? `${etiquetaOperacion(m)} ${m.operacionCodigo}` : `Movimiento N° ${m.numero || m.id}`,
+    motivo,
+    cabeceras: cabeceras.map((c) => `${c.coleccion}${c.codigo ? ' ' + c.codigo : ''}`),
+    lineas: movs.map((x) => ({
+      numero: x.numero || null, operacionCodigo: x.operacionCodigo || null, tipo: x.tipo,
+      insumoNombre: x.insumoNombre, depositoNombre: x.depositoNombre, cantidad: x.cantidad,
+      fecha: x.fecha && x.fecha.toDate ? x.fecha.toDate().toISOString() : null,
+      usuarioNombre: x.usuarioNombre || '', motivo: x.motivo || '',
+    })),
+    stockRevertido: Object.values(efecto).filter((e) => e.delta !== 0).map((e) => ({ insumoNombre: e.insumoNombre, depositoNombre: e.depositoNombre, delta: e.delta })),
+    usuarioId: usuario.uid, usuarioNombre: usuario.nombre || usuario.email,
+    fecha: firebase.firestore.FieldValue.serverTimestamp(),
+  });
+}
+
+function EliminarOperacionModal({ movimiento, usuario, onClose }) {
+  const [plan, setPlan] = useState(null);
+  const [motivo, setMotivo] = useState('');
+  const [error, setError] = useState('');
+  const [borrando, setBorrando] = useState(false);
+  const titulo = movimiento.operacionCodigo ? `${etiquetaOperacion(movimiento)} ${movimiento.operacionCodigo}` : `movimiento N° ${movimiento.numero || ''}`;
+
+  useEffect(() => {
+    armarEliminacion(movimiento).then(setPlan).catch((err) => setError(textoError(err, 'No se pudo preparar la eliminación.')));
+  }, [movimiento.id]);
+
+  async function eliminar(e) {
+    e.preventDefault();
+    if (!motivo.trim()) { setError('Escribí el motivo de la eliminación (queda registrado).'); return; }
+    setError('');
+    setBorrando(true);
+    try {
+      await ejecutarEliminacion(plan, movimiento, motivo.trim(), usuario);
+      onClose(true);
+    } catch (err) {
+      setError(textoError(err, 'No se pudo eliminar.'));
+      setBorrando(false);
+    }
+  }
+
+  const cambiosStock = plan ? Object.values(plan.efecto).filter((x) => x.delta !== 0) : [];
+
+  return (
+    <Modal title={`Eliminar ${titulo}`} onClose={() => onClose(false)} wide>
+      <form onSubmit={eliminar}>
+        {!plan && !error && <div className="hint">Revisando qué se va a borrar…</div>}
+        {plan && (
+          <React.Fragment>
+            <div className="error-text" style={{ marginBottom: 12 }}>
+              Esta acción no se puede deshacer. Se {plan.movs.length === 1 ? 'borra' : 'borran'} {plan.movs.length} movimiento{plan.movs.length === 1 ? '' : 's'}
+              {plan.cabeceras.length > 0 ? ` y ${plan.cabeceras.map((c) => c.codigo || c.coleccion).join(', ')}` : ''}. El stock vuelve a como estaba.
+            </div>
+            {!movimiento.operacionCodigo && (
+              <div className="hint" style={{ marginBottom: 10 }}>Es un movimiento anterior a los códigos de operación: se elimina solo esta línea (si pertenecía a una salida o ingreso, ese comprobante queda en su lista).</div>
+            )}
+            {plan.prestamoAjustar && (
+              <div className="hint" style={{ marginBottom: 10 }}>El préstamo {plan.prestamoAjustar.codigo} vuelve a quedar pendiente por lo que se había devuelto en esta devolución.</div>
+            )}
+            <div className="table-wrap" style={{ marginBottom: 12 }}>
+              <table>
+                <thead><tr><th>N°</th><th>Operación</th><th>Tipo</th><th>{L.s('insumo')}</th><th>{L.s('deposito')}</th><th>Cantidad</th></tr></thead>
+                <tbody>
+                  {plan.movs.map((x) => (
+                    <tr key={x.id}>
+                      <td className="qty">{x.numero || '-'}</td>
+                      <td className="qty" style={{ fontSize: 12 }}>{x.operacionCodigo || '-'}</td>
+                      <td>{etiquetaOperacion(x)}</td>
+                      <td>{x.insumoNombre}</td>
+                      <td>{x.depositoNombre}</td>
+                      <td className="qty">{x.cantidad}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {cambiosStock.length > 0 && (
+              <div style={{ fontSize: 13, marginBottom: 12 }}>
+                <strong>Stock que se corrige:</strong>{' '}
+                {cambiosStock.map((x) => `${x.insumoNombre} (${x.depositoNombre}) ${x.delta > 0 ? '+' : ''}${x.delta}`).join(' · ')}
+              </div>
+            )}
+            <div className="field">
+              <label>Motivo de la eliminación</label>
+              <input required autoFocus value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej: carga de prueba, cargado por error" />
+            </div>
+          </React.Fragment>
+        )}
+        {error && <div className="error-text">{error}</div>}
+        <div className="modal-actions">
+          <button type="button" className="btn btn-outline" onClick={() => onClose(false)}>Cancelar</button>
+          <button className="btn btn-danger" disabled={!plan || borrando}>{borrando ? 'Eliminando...' : 'Eliminar definitivamente'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+function EliminacionesTabla() {
+  const [items, setItems] = useState([]);
+  const [ver, setVer] = useState(null);
+  useEffect(() => {
+    const unsub = db.collection('eliminaciones').orderBy('fecha', 'desc').limit(200)
+      .onSnapshot((snap) => setItems(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), () => {});
+    return unsub;
+  }, []);
+  return (
+    <div className="table-wrap">
+      {items.length === 0 ? <EmptyState text="No se eliminó ninguna operación." /> : (
+        <table>
+          <thead><tr><th>Fecha</th><th>Operación</th><th>Líneas</th><th>Motivo</th><th>Eliminado por</th><th></th></tr></thead>
+          <tbody>
+            {items.map((x) => (
+              <tr key={x.id}>
+                <td>{formatFecha(x.fecha)}</td>
+                <td>{x.descripcion}</td>
+                <td className="qty">{(x.lineas || []).length}</td>
+                <td>{x.motivo}</td>
+                <td>{x.usuarioNombre}</td>
+                <td><button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVer(x)}>Ver</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {ver && (
+        <Modal title={`Eliminado: ${ver.descripcion}`} onClose={() => setVer(null)} wide>
+          <div style={{ fontSize: 13, marginBottom: 10 }}><strong>Motivo:</strong> {ver.motivo} · <strong>Por:</strong> {ver.usuarioNombre} · {formatFecha(ver.fecha)}</div>
+          {(ver.cabeceras || []).length > 0 && <div className="hint" style={{ marginBottom: 10 }}>También se borró: {ver.cabeceras.join(', ')}</div>}
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>N°</th><th>Operación</th><th>Tipo</th><th>{L.s('insumo')}</th><th>{L.s('deposito')}</th><th>Cantidad</th><th>Registrado por</th><th>Motivo original</th></tr></thead>
+              <tbody>
+                {(ver.lineas || []).map((l, i) => (
+                  <tr key={i}>
+                    <td className="qty">{l.numero || '-'}</td><td className="qty" style={{ fontSize: 12 }}>{l.operacionCodigo || '-'}</td>
+                    <td>{l.tipo}</td><td>{l.insumoNombre}</td><td>{l.depositoNombre}</td><td className="qty">{l.cantidad}</td>
+                    <td>{l.usuarioNombre}</td><td>{l.motivo || '-'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {(ver.stockRevertido || []).length > 0 && (
+            <div style={{ fontSize: 13, marginTop: 10 }}><strong>Stock corregido:</strong> {ver.stockRevertido.map((x) => `${x.insumoNombre} (${x.depositoNombre}) ${x.delta > 0 ? '+' : ''}${x.delta}`).join(' · ')}</div>
+          )}
+          <div className="modal-actions"><button className="btn btn-primary" onClick={() => setVer(null)}>Cerrar</button></div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Comprobantes A4 de todas las operaciones
+//
+// Un solo formato para todos: logo + empresa, título y CÓDIGO bien visible,
+// bloque de datos, tabla de artículos, observación, firmas y pie con quién lo
+// registró y cuándo se imprimió. Todo en el navegador (jsPDF, tamaño A4).
+//
+//   imprimirComprobante(tipo, cabecera)          → cuando ya tenés el documento
+//   imprimirComprobantePorCodigo(tipo, codigo)   → busca el documento por código
+//
+// tipo: salida | ingreso | prestamo | devolucion | ajuste | compra | anulacion
+// ---------------------------------------------------------------------------
+
+// Nombre/logo de la empresa (lo actualiza App al leer "configuracion/empresa"),
+// así los comprobantes se pueden imprimir desde cualquier pantalla.
+let CONFIGURACION_EMPRESA = {};
+
+const COLECCION_POR_OPERACION = {
+  salida: 'salidas', ingreso: 'entradas', prestamo: 'prestamos', devolucion: 'devoluciones',
+  ajuste: 'ajustesInventario', compra: 'facturasCompra',
+};
+
+function fechaTexto(valor) {
+  if (!valor) return '-';
+  if (typeof valor === 'string') return /^\d{4}-\d{2}-\d{2}$/.test(valor) ? fechaCorta(valor) : valor;
+  return formatFecha(valor);
+}
+
+function cant(n, unidad) {
+  const v = Number(n) || 0;
+  const t = v.toLocaleString(CONFIG.regional.locale, { maximumFractionDigits: 3 });
+  return unidad ? `${t} ${unidad}` : t;
+}
+
+// Arma y descarga el PDF con el formato común
+function pdfComprobante({ titulo, codigo, datos, tabla, observacion, firmas, nota, pie, archivo }) {
+  const doc = new jspdf.jsPDF({ format: 'a4', unit: 'mm' });
+  const ancho = doc.internal.pageSize.getWidth();
+  const alto = doc.internal.pageSize.getHeight();
+  const conf = CONFIGURACION_EMPRESA || {};
+
+  // Encabezado
+  if (conf.logoBase64) {
+    try { doc.addImage(conf.logoBase64, 'JPEG', 14, 10, 36, 18); } catch (e) { /* logo inválido */ }
+  }
+  const xNombre = conf.logoBase64 ? 54 : 14;
+  doc.setFontSize(13);
+  doc.setFont(undefined, 'bold');
+  doc.text(conf.nombreEmpresa || CONFIG.empresa.nombre, xNombre, 17);
+  doc.setFont(undefined, 'normal');
+  doc.setFontSize(10);
+  doc.setTextColor(100);
+  doc.text(CONFIG.empresa.tituloApp, xNombre, 23);
+  doc.setTextColor(0);
+
+  // Recuadro con el código (arriba a la derecha)
+  if (codigo) {
+    doc.setDrawColor(...colorPDF());
+    doc.setLineWidth(0.6);
+    doc.roundedRect(ancho - 66, 9, 52, 18, 2, 2);
+    doc.setFontSize(8);
+    doc.setTextColor(100);
+    doc.text('CÓDIGO', ancho - 40, 14.5, { align: 'center' });
+    doc.setTextColor(0);
+    doc.setFontSize(15);
+    doc.setFont(undefined, 'bold');
+    doc.text(codigo, ancho - 40, 22.5, { align: 'center' });
+    doc.setFont(undefined, 'normal');
+  }
+
+  // Título
+  doc.setFillColor(...colorPDF());
+  doc.rect(14, 32, ancho - 28, 9, 'F');
+  doc.setTextColor(255);
+  doc.setFontSize(12);
+  doc.setFont(undefined, 'bold');
+  doc.text(titulo.toUpperCase(), 17, 38);
+  doc.setFont(undefined, 'normal');
+  doc.setTextColor(0);
+
+  // Datos en dos columnas
+  let y = 49;
+  doc.setFontSize(9.5);
+  const colX = [14, ancho / 2 + 2];
+  const anchoCol = ancho / 2 - 18;
+  const pares = (datos || []).filter(([, v]) => v !== undefined && v !== null && v !== '');
+  for (let i = 0; i < pares.length; i += 2) {
+    let altoFila = 0;
+    [pares[i], pares[i + 1]].forEach((par, j) => {
+      if (!par) return;
+      const [etq, valor] = par;
+      doc.setFont(undefined, 'bold');
+      doc.text(`${etq}:`, colX[j], y);
+      const anchoEtq = doc.getTextWidth(`${etq}:`) + 2; // medido en negrita, + espacio
+      doc.setFont(undefined, 'normal');
+      const lineas = doc.splitTextToSize(String(valor), anchoCol - anchoEtq);
+      doc.text(lineas, colX[j] + anchoEtq, y);
+      altoFila = Math.max(altoFila, lineas.length * 4.6);
+    });
+    y += Math.max(altoFila, 4.6) + 1.6;
+  }
+
+  // Tabla de artículos
+  doc.autoTable({
+    startY: y + 2,
+    head: [tabla.head],
+    body: tabla.body,
+    foot: tabla.foot ? [tabla.foot] : undefined,
+    styles: { fontSize: 9, cellPadding: 2.2 },
+    headStyles: { fillColor: colorPDF() },
+    footStyles: { fillColor: [240, 241, 245], textColor: 20, fontStyle: 'bold' },
+    columnStyles: tabla.columnStyles || {},
+    margin: { left: 14, right: 14 },
+  });
+  y = doc.lastAutoTable.finalY + 7;
+
+  if (observacion) {
+    doc.setFontSize(9.5);
+    doc.setFont(undefined, 'bold');
+    doc.text('Observación:', 14, y);
+    doc.setFont(undefined, 'normal');
+    const lineas = doc.splitTextToSize(observacion, ancho - 28);
+    doc.text(lineas, 14, y + 5);
+    y += 5 + lineas.length * 4.6;
+  }
+  if (nota) {
+    doc.setFontSize(8.5);
+    doc.setTextColor(110);
+    const lineas = doc.splitTextToSize(nota, ancho - 28);
+    doc.text(lineas, 14, y + 3);
+    doc.setTextColor(0);
+    y += 3 + lineas.length * 4.2;
+  }
+
+  // Firmas (si no entran, página nueva)
+  if (firmas && firmas.length) {
+    let yF = Math.max(y + 26, alto - 62);
+    if (yF > alto - 30) { doc.addPage(); yF = 60; }
+    const n = firmas.length;
+    const anchoF = (ancho - 28 - (n - 1) * 12) / n;
+    firmas.forEach((f, i) => {
+      const x = 14 + i * (anchoF + 12);
+      doc.setDrawColor(60);
+      doc.setLineWidth(0.3);
+      doc.line(x, yF, x + anchoF, yF);
+      doc.setFontSize(9.5);
+      doc.text(f.titulo, x + anchoF / 2, yF + 5, { align: 'center' });
+      doc.setFontSize(8.5);
+      doc.setTextColor(90);
+      doc.text(f.nombre ? f.nombre : 'Aclaración: ______________________', x + anchoF / 2, yF + 10, { align: 'center' });
+      doc.setTextColor(0);
+    });
+  }
+
+  // Pie en todas las páginas
+  const total = doc.internal.getNumberOfPages();
+  for (let p = 1; p <= total; p++) {
+    doc.setPage(p);
+    doc.setDrawColor(200);
+    doc.line(14, alto - 14, ancho - 14, alto - 14);
+    doc.setFontSize(7.5);
+    doc.setTextColor(120);
+    doc.text(`${pie || ''}  ·  Impreso el ${formatFechaHora()}`, 14, alto - 9.5);
+    doc.text(`${codigo || ''}  ·  Página ${p} de ${total}`, ancho - 14, alto - 9.5, { align: 'right' });
+    doc.setTextColor(0);
+  }
+
+  doc.save(`${archivo}.pdf`);
+}
+
+function pieRegistro(c) {
+  const cuando = c.fechaRegistro || c.fecha;
+  return `Registrado por ${c.usuarioNombre || '-'}${cuando && cuando.toDate ? ' el ' + formatFecha(cuando) : ''}`;
+}
+
+const COMPROBANTES = {
+  salida: (c) => ({
+    titulo: 'Comprobante de salida',
+    datos: [
+      ['Fecha', fechaTexto(c.fecha)], [L.s('deposito'), c.depositoNombre],
+      [`${L.s('sector')} que recibe`, c.sectorNombre], ['Entregado a', c.solicitante],
+      ['Motivo', c.motivo],
+    ],
+    tabla: {
+      head: ['#', L.s('insumo'), 'Cantidad'],
+      body: (c.detalle || []).map((d, i) => [i + 1, d.insumoNombre, cant(d.cantidad, d.unidad)]),
+      columnStyles: { 0: { cellWidth: 10 }, 2: { halign: 'right', cellWidth: 35 } },
+    },
+    firmas: [{ titulo: 'Entregó (depósito)', nombre: c.usuarioNombre }, { titulo: 'Recibió', nombre: c.solicitante }],
+  }),
+
+  ingreso: (c) => ({
+    titulo: 'Comprobante de ingreso',
+    datos: [
+      ['Fecha', fechaTexto(c.fecha)], [L.s('deposito'), c.depositoNombre],
+      ['Origen', c.origen], ['Documento / remito', c.referencia],
+    ],
+    observacion: c.motivo && c.motivo !== 'Ingreso de stock' ? c.motivo : '',
+    tabla: {
+      head: ['#', L.s('insumo'), 'Cantidad', ...(CONFIG.controlValores ? ['Costo unit.'] : [])],
+      body: (c.detalle || []).map((d, i) => [i + 1, d.insumoNombre, cant(d.cantidad, d.unidad),
+        ...(CONFIG.controlValores ? [d.precioUnitario != null ? formatMoneda(d.precioUnitario) : '-'] : [])]),
+      columnStyles: { 0: { cellWidth: 10 }, 2: { halign: 'right', cellWidth: 35 }, 3: { halign: 'right', cellWidth: 35 } },
+    },
+    firmas: [{ titulo: 'Entregó', nombre: c.origen }, { titulo: 'Recibió (depósito)', nombre: c.usuarioNombre }],
+  }),
+
+  prestamo: (c) => {
+    const r = resumenCantidades(c);
+    return {
+      titulo: 'Comprobante de préstamo',
+      datos: [
+        ['Fecha de préstamo', fechaTexto(c.fechaPrestamo)], ['Sale de', c.depositoNombre],
+        ['Días de préstamo', String(c.dias)], [`Va a (${L.sl('sector')})`, c.sectorNombre],
+        ['Vence el', fechaTexto(c.fechaVencimiento)], ['Entregado a', c.entregadoA],
+        ['Motivo', c.motivo], ['Estado', situacionPrestamo(c).etiqueta],
+      ],
+      tabla: {
+        head: ['#', L.s('insumo'), 'Prestado', 'Devuelto', 'Pendiente'],
+        body: (c.detalle || []).map((d, i) => [i + 1, d.insumoNombre, cant(d.cantidad, d.unidad), cant(d.devuelto || 0), cant(pendienteLinea(d))]),
+        foot: ['', 'Total', cant(r.total), cant(r.devuelto), cant(r.pendiente)],
+        columnStyles: { 0: { cellWidth: 10 }, 2: { halign: 'right', cellWidth: 30 }, 3: { halign: 'right', cellWidth: 26 }, 4: { halign: 'right', cellWidth: 26 } },
+      },
+      nota: `Quien recibe se compromete a devolver ${L.los('insumo')} detallad${L.o('insumo')}s en el mismo estado, a más tardar el ${fechaTexto(c.fechaVencimiento)}.`,
+      firmas: [{ titulo: 'Entregó (depósito)', nombre: c.usuarioNombre }, { titulo: 'Recibió', nombre: c.entregadoA }],
+    };
+  },
+
+  devolucion: (c, extra) => {
+    const prestamo = extra && extra.prestamo;
+    const pendientes = prestamo ? (prestamo.detalle || []).filter((l) => pendienteLinea(l) > 0) : [];
+    return {
+      titulo: `Comprobante de devolución${c.completa ? ' (total)' : ' (parcial)'}`,
+      datos: [
+        ['Fecha', fechaTexto(c.fecha)], ['Préstamo', c.prestamoCodigo],
+        ['Vuelve a', c.depositoNombre], [L.s('sector'), c.sectorNombre],
+        ['Devuelto por', c.devueltoPor], ['Prestado el', prestamo ? fechaTexto(prestamo.fechaPrestamo) : ''],
+      ],
+      observacion: c.observacion,
+      tabla: {
+        head: ['#', `${L.s('insumo')} devuelt${L.o('insumo')}`, 'Cantidad'],
+        body: (c.detalle || []).map((d, i) => [i + 1, d.insumoNombre, cant(d.cantidad, d.unidad)]),
+        columnStyles: { 0: { cellWidth: 10 }, 2: { halign: 'right', cellWidth: 35 } },
+      },
+      nota: c.completa
+        ? `Con esta devolución el préstamo ${c.prestamoCodigo} queda COMPLETO.`
+        : (pendientes.length
+          ? `Queda pendiente del préstamo ${c.prestamoCodigo}: ${pendientes.map((l) => `${cant(pendienteLinea(l), l.unidad)} de ${l.insumoNombre}`).join('; ')}.`
+          : `El préstamo ${c.prestamoCodigo} todavía tiene cantidades pendientes.`),
+      firmas: [{ titulo: 'Devolvió', nombre: c.devueltoPor }, { titulo: 'Recibió (depósito)', nombre: c.usuarioNombre }],
+    };
+  },
+
+  ajuste: (c) => ({
+    titulo: c.tipo === 'conteo_completo' ? 'Ajuste de inventario (conteo)' : 'Ajuste de inventario',
+    datos: [['Fecha', fechaTexto(c.fecha)], [L.s('deposito'), c.depositoNombre], ['Tipo', c.tipo === 'conteo_completo' ? 'Conteo completo' : 'Ajuste rápido']],
+    tabla: {
+      head: ['#', L.s('insumo'), 'Sistema', 'Contado', 'Diferencia'],
+      body: (c.detalle || []).map((d, i) => [i + 1, d.insumoNombre, cant(d.stockSistema), cant(d.stockContado), `${d.diferencia > 0 ? '+' : ''}${cant(d.diferencia)}`]),
+      columnStyles: { 0: { cellWidth: 10 }, 2: { halign: 'right', cellWidth: 26 }, 3: { halign: 'right', cellWidth: 26 }, 4: { halign: 'right', cellWidth: 26 } },
+    },
+    firmas: [{ titulo: 'Contó / registró', nombre: c.usuarioNombre }, { titulo: 'Autorizó', nombre: '' }],
+  }),
+
+  compra: (c) => ({
+    titulo: 'Comprobante de compra',
+    datos: [
+      ['Fecha', fechaTexto(c.fecha)], [L.s('proveedor'), c.proveedorNombre],
+      ['N° de factura', c.numeroFactura], ['Timbrado', c.timbrado], [L.s('deposito'), c.depositoNombre],
+    ],
+    tabla: {
+      head: ['#', L.s('insumo'), 'Cantidad', 'Precio unit.', 'Subtotal'],
+      body: (c.detalle || []).map((d, i) => [i + 1, d.insumoNombre, cant(d.cantidad), formatMoneda(d.precioUnitario), formatMoneda(d.subtotal)]),
+      foot: ['', '', '', 'Total', formatMoneda(c.total)],
+      columnStyles: { 0: { cellWidth: 10 }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+    },
+    firmas: [{ titulo: 'Recibió (depósito)', nombre: c.usuarioNombre }],
+  }),
+
+  // Las anulaciones no tienen cabecera: se arman con sus movimientos
+  anulacion: (c) => ({
+    titulo: 'Comprobante de anulación',
+    datos: [['Fecha', fechaTexto(c.fecha)], ['Anula', c.referencia || '-'], [L.s('deposito'), c.depositoNombre]],
+    tabla: {
+      head: ['#', L.s('insumo'), 'Movimiento', 'Cantidad'],
+      body: (c.detalle || []).map((d, i) => [i + 1, d.insumoNombre, d.tipo === 'entrada' ? 'Vuelve al stock' : 'Sale del stock', cant(d.cantidad)]),
+      columnStyles: { 0: { cellWidth: 10 }, 3: { halign: 'right', cellWidth: 30 } },
+    },
+    observacion: c.motivo,
+    firmas: [{ titulo: 'Anuló', nombre: c.usuarioNombre }, { titulo: 'Autorizó', nombre: '' }],
+  }),
+};
+
+async function imprimirComprobante(tipo, cabecera, extra) {
+  const armar = COMPROBANTES[tipo];
+  if (!armar) throw new Error('Esta operación no tiene comprobante.');
+  let datosExtra = extra;
+  if (tipo === 'devolucion' && !datosExtra && cabecera.prestamoId) {
+    const snap = await db.collection('prestamos').doc(cabecera.prestamoId).get();
+    datosExtra = { prestamo: snap.exists ? { id: snap.id, ...snap.data() } : null };
+  }
+  const def = armar(cabecera, datosExtra);
+  const codigo = cabecera.codigo || '';
+  pdfComprobante({
+    ...def,
+    codigo,
+    pie: pieRegistro(cabecera),
+    archivo: `${codigo || TIPOS_OPERACION[tipo] || 'Comprobante'}_${slugArchivo(def.titulo)}`,
+  });
+}
+
+async function imprimirComprobantePorCodigo(tipo, codigo) {
+  if (tipo === 'anulacion') {
+    const movs = (await db.collection('movimientos').where('operacionCodigo', '==', codigo).get()).docs.map((d) => d.data());
+    if (!movs.length) throw new Error(`No se encontró la operación ${codigo}.`);
+    const m = movs[0];
+    return imprimirComprobante('anulacion', {
+      codigo, fecha: m.fecha, referencia: m.referencia, depositoNombre: m.depositoNombre, motivo: m.motivo,
+      usuarioNombre: m.usuarioNombre, fechaRegistro: m.fecha,
+      detalle: movs.map((x) => ({ insumoNombre: x.insumoNombre, tipo: x.tipo, cantidad: x.cantidad })),
+    });
+  }
+  const coleccion = COLECCION_POR_OPERACION[tipo];
+  if (!coleccion) throw new Error('Esta operación no tiene comprobante.');
+  const snap = await db.collection(coleccion).where('codigo', '==', codigo).get();
+  if (snap.empty) throw new Error(`No se encontró el comprobante de ${codigo}.`);
+  const d = snap.docs[0];
+  return imprimirComprobante(tipo, { id: d.id, ...d.data() });
+}
+
+// Botón chico reutilizable "PDF" para las listas
+function BotonComprobante({ tipo, cabecera, codigo, etiqueta = 'PDF', estilo }) {
+  const [ocupado, setOcupado] = useState(false);
+  async function imprimir() {
+    setOcupado(true);
+    try {
+      if (cabecera) await imprimirComprobante(tipo, cabecera);
+      else await imprimirComprobantePorCodigo(tipo, codigo);
+    } catch (err) {
+      alert(textoError(err, 'No se pudo generar el comprobante.'));
+    } finally {
+      setOcupado(false);
+    }
+  }
+  return (
+    <button type="button" className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12, ...(estilo || {}) }} disabled={ocupado} onClick={imprimir} title="Comprobante A4 para imprimir">
+      {ocupado ? '…' : etiqueta}
+    </button>
+  );
+}
+
 // Texto "origen / destino" de un movimiento: de dónde vino (ingreso) o a
 // quién se entregó (salida: sector + persona).
 function origenDestino(m) {
@@ -2344,7 +2966,13 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
   const [modalEntrada, setModalEntrada] = useState(false);
   const [modalPrestamo, setModalPrestamo] = useState(false);
   const [modalDevolucion, setModalDevolucion] = useState(null); // null | true | prestamo
-  const [aviso, setAviso] = useState('');
+  const [aviso, setAvisoTexto] = useState('');
+  const [ultimaOperacion, setUltimaOperacion] = useState(null); // { tipo, codigo }
+  // setAviso(texto) o setAviso(texto, { tipo, codigo }) para ofrecer imprimir
+  function setAviso(texto, operacion) {
+    setAvisoTexto(texto);
+    setUltimaOperacion(operacion || null);
+  }
   const conPrestamos = moduloActivo('prestamos');
   const conSectores = moduloActivo('sectores');
   const conEntradaManual = !!CONFIG.movimientos.entradaManual;
@@ -2355,7 +2983,10 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
     tipo: '', insumoId: '', depositoId: '', sectorId: '', usuario: '', motivo: '', solicitante: '', operacion: '',
   });
   const puedeRegistrar = tienePermiso(usuario.rol, 'registrarMovimiento');
-  const puedeAnular = tienePermiso(usuario.rol, 'anularMovimiento');
+  const puedeAnularMov = tienePermiso(usuario.rol, 'anularMovimiento');
+  const puedeEliminar = tienePermiso(usuario.rol, 'eliminarMovimientos');
+  const puedeAnular = puedeAnularMov || puedeEliminar; // muestra la columna de acciones
+  const [eliminando, setEliminando] = useState(null);
 
   useEffect(() => {
     const unsub = db.collection('movimientos').orderBy('fecha', 'desc').limit(200)
@@ -2387,9 +3018,34 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
     [movimientos]
   );
 
+  // Préstamos que sí existen (para detectar movimientos de préstamo huérfanos)
+  const [idsPrestamosExistentes, setIdsPrestamosExistentes] = useState(new Set());
+  useEffect(() => {
+    if (!conPrestamos) return undefined;
+    const unsub = db.collection('prestamos').onSnapshot(
+      (snap) => setIdsPrestamosExistentes(new Set(snap.docs.map((d) => d.id))),
+      () => {},
+    );
+    return unsub;
+  }, [conPrestamos]);
+
   async function handleAnular(m) {
     if (m.prestamoId) {
-      alert('Los movimientos de préstamos no se anulan sueltos: registrá una devolución (o devolución parcial) desde "+ Devolución".');
+      // Si el préstamo existe, se corrige con una devolución. Si NO existe
+      // (quedó a medias, p. ej. por reglas sin publicar en la v2.4.0), el
+      // movimiento quedó huérfano y sí se permite anularlo para devolver el stock.
+      const existe = (await db.collection('prestamos').doc(m.prestamoId).get()).exists;
+      if (existe) {
+        alert('Los movimientos de préstamos no se anulan sueltos: registrá una devolución (o devolución parcial) desde "+ Devolución".');
+        return;
+      }
+      if (!confirm(`El préstamo ${m.operacionCodigo || ''} no llegó a guardarse, pero el stock sí se descontó. ¿Anular este movimiento para devolver ${m.cantidad} de "${m.insumoNombre}" al stock?`)) return;
+      try {
+        const codigoAnul = await anularMovimiento(m, insumos, depositos, usuario);
+        setAviso(`Anulación registrada con el código ${codigoAnul}.`, { tipo: 'anulacion', codigo: codigoAnul });
+      } catch (err) {
+        alert(textoError(err, 'No se pudo anular el movimiento.'));
+      }
       return;
     }
     if (idsAnulados.has(m.id)) {
@@ -2398,9 +3054,10 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
     }
     if (!confirm('¿Anular este movimiento? Se va a generar un movimiento inverso para dejar el stock correcto.')) return;
     try {
-      await anularMovimiento(m, insumos, depositos, usuario);
+      const codigoAnul = await anularMovimiento(m, insumos, depositos, usuario);
+      setAviso(`Anulación registrada con el código ${codigoAnul}.`, { tipo: 'anulacion', codigo: codigoAnul });
     } catch (err) {
-      alert(err.message || 'No se pudo anular el movimiento.');
+      alert(textoError(err, 'No se pudo anular el movimiento.'));
     }
   }
 
@@ -2426,7 +3083,12 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
 
       {aviso && (
         <div className="card" style={{ marginBottom: 14, padding: '10px 14px', borderColor: 'var(--accent)', fontSize: 13.5, display: 'flex', justifyContent: 'space-between' }}>
-          <span>✓ {aviso}</span>
+          <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            ✓ {aviso}
+            {ultimaOperacion && (
+              <BotonComprobante tipo={ultimaOperacion.tipo} codigo={ultimaOperacion.codigo} etiqueta="Imprimir comprobante" estilo={{ padding: '4px 10px', fontSize: 12 }} />
+            )}
+          </span>
           <a href="#" onClick={(e) => { e.preventDefault(); setAviso(''); }} style={{ color: 'var(--text-muted)' }}>cerrar</a>
         </div>
       )}
@@ -2436,6 +3098,7 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
         <div className={`tab ${tab === 'salidas' ? 'active' : ''}`} onClick={() => setTab('salidas')}>Salidas registradas</div>
         {conEntradaManual && <div className={`tab ${tab === 'entradas' ? 'active' : ''}`} onClick={() => setTab('entradas')}>Ingresos registrados</div>}
         {conPrestamos && <div className={`tab ${tab === 'prestamos' ? 'active' : ''}`} onClick={() => setTab('prestamos')}>Préstamos</div>}
+        {puedeEliminar && <div className={`tab ${tab === 'eliminados' ? 'active' : ''}`} onClick={() => setTab('eliminados')}>Eliminados</div>}
       </div>
 
       {tab === 'movimientos' && (
@@ -2502,7 +3165,12 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
                     <td className="qty">{m.numero || '-'}</td>
                     <td className="qty" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
                       {m.operacionCodigo
-                        ? <a href="#" onClick={(e) => { e.preventDefault(); setFiltro('operacion', m.operacionCodigo); }} title="Ver toda la operación">{m.operacionCodigo}</a>
+                        ? (
+                          <React.Fragment>
+                            <a href="#" onClick={(e) => { e.preventDefault(); setFiltro('operacion', m.operacionCodigo); }} title="Ver toda la operación">{m.operacionCodigo}</a>
+                            {COMPROBANTES[m.operacionTipo] && <BotonComprobante tipo={m.operacionTipo} codigo={m.operacionCodigo} estilo={{ padding: '1px 6px', fontSize: 10.5, marginLeft: 6 }} />}
+                          </React.Fragment>
+                        )
                         : '-'}
                     </td>
                     <td>{formatFecha(m.fecha)}</td>
@@ -2519,9 +3187,12 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
                     <td>{m.usuarioNombre}</td>
                     <td>{m.motivo || '-'}{m.movimientoOriginalId ? ' (ajuste)' : ''}</td>
                     {puedeAnular && (
-                      <td>
-                        {!m.movimientoOriginalId && !m.prestamoId && !idsAnulados.has(m.id) && (
-                          <button className="btn btn-danger" style={{ padding: '4px 8px', fontSize: 12 }} onClick={() => handleAnular(m)}>Anular</button>
+                      <td style={{ whiteSpace: 'nowrap' }}>
+                        {puedeAnularMov && !m.movimientoOriginalId && (!m.prestamoId || (m.operacionTipo === 'prestamo' && !idsPrestamosExistentes.has(m.prestamoId))) && !idsAnulados.has(m.id) && (
+                          <button className="btn btn-outline" style={{ padding: '4px 8px', fontSize: 12, marginRight: 6 }} onClick={() => handleAnular(m)}>Anular</button>
+                        )}
+                        {puedeEliminar && (
+                          <button className="btn btn-danger" style={{ padding: '4px 8px', fontSize: 12 }} title="Eliminar la operación completa y corregir el stock" onClick={() => setEliminando(m)}>Eliminar</button>
                         )}
                       </td>
                     )}
@@ -2536,18 +3207,30 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
       {tab === 'salidas' && <SalidasRegistradasTabla usuario={usuario} configuracion={configuracion} />}
       {tab === 'entradas' && conEntradaManual && <EntradasRegistradasTabla usuario={usuario} />}
       {tab === 'prestamos' && conPrestamos && <PrestamosTabla usuario={usuario} onDevolver={(p) => setModalDevolucion(p)} />}
+      {tab === 'eliminados' && puedeEliminar && <EliminacionesTabla />}
+
+      {eliminando && (
+        <EliminarOperacionModal
+          movimiento={eliminando} usuario={usuario}
+          onClose={(ok) => {
+            const desc = eliminando.operacionCodigo || `el movimiento N° ${eliminando.numero || ''}`;
+            setEliminando(null);
+            if (ok) setAviso(`Se eliminó ${desc} y se corrigió el stock. Queda registrado en la pestaña "Eliminados".`);
+          }}
+        />
+      )}
 
       {modalPrestamo && (
         <PrestamoForm
           usuario={usuario} insumos={insumos} depositos={depositos} sectores={sectores} stock={stock}
-          onClose={(codigo) => { setModalPrestamo(false); if (typeof codigo === 'string') { setAviso(`Préstamo registrado con el código ${codigo}.`); setTab('prestamos'); } }}
+          onClose={(codigo) => { setModalPrestamo(false); if (typeof codigo === 'string') { setAviso(`Préstamo registrado con el código ${codigo}.`, { tipo: 'prestamo', codigo }); setTab('prestamos'); } }}
         />
       )}
       {modalDevolucion && (
         <DevolucionForm
           usuario={usuario} depositos={depositos} prestamosAbiertos={prestamosAbiertos}
           prestamoInicial={modalDevolucion === true ? null : modalDevolucion}
-          onClose={(codigo) => { setModalDevolucion(null); if (typeof codigo === 'string') setAviso(`Devolución registrada con el código ${codigo}.`); }}
+          onClose={(codigo) => { setModalDevolucion(null); if (typeof codigo === 'string') setAviso(`Devolución registrada con el código ${codigo}.`, { tipo: 'devolucion', codigo }); }}
         />
       )}
 
@@ -2557,7 +3240,7 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
           insumos={insumos}
           proveedores={proveedores}
           depositos={depositos.filter((d) => puedeOperarDeposito(usuario, d.id))}
-          onClose={(codigo) => { setModalEntrada(false); if (typeof codigo === 'string') setAviso(`Ingreso registrado con el código ${codigo}.`); }}
+          onClose={(codigo) => { setModalEntrada(false); if (typeof codigo === 'string') setAviso(`Ingreso registrado con el código ${codigo}.`, { tipo: 'ingreso', codigo }); }}
         />
       )}
 
@@ -2567,7 +3250,7 @@ function MovimientosView({ usuario, insumos, depositos, sectores, proveedores, s
           insumos={insumos}
           depositos={depositos.filter((d) => puedeOperarDeposito(usuario, d.id))}
           sectores={sectores}
-          onClose={(codigo) => { setModalSalida(false); if (typeof codigo === 'string') setAviso(`Salida registrada con el código ${codigo}.`); }}
+          onClose={(codigo) => { setModalSalida(false); if (typeof codigo === 'string') setAviso(`Salida registrada con el código ${codigo}.`, { tipo: 'salida', codigo }); }}
         />
       )}
     </div>
@@ -2682,7 +3365,7 @@ function RegistrarFacturaCompraForm({ usuario, insumos, depositos, proveedores, 
 
       onClose();
     } catch (err) {
-      setError(err.message || 'No se pudo registrar la factura de compra.');
+      setError(textoError(err, 'No se pudo registrar la factura de compra.'));
     } finally {
       setGuardando(false);
     }
@@ -2820,6 +3503,7 @@ function FacturaCompraDetalleModal({ factura, onClose }) {
         <span className="monto">{formatMoneda(factura.total || 0)}</span>
       </div>
       <div className="modal-actions">
+        <BotonComprobante tipo="compra" cabecera={factura} etiqueta="Imprimir comprobante" estilo={{ padding: '8px 14px', fontSize: 13 }} />
         <button className="btn btn-primary" onClick={onClose}>Cerrar</button>
       </div>
     </Modal>
@@ -2870,7 +3554,10 @@ function ComprasView({ usuario, insumos, depositos, proveedores }) {
                   <td>{f.depositoNombre}</td>
                   <td className="qty">{formatMoneda(f.total || 0)}</td>
                   <td>{f.usuarioNombre}</td>
-                  <td><button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVerFactura(f)}>Ver</button></td>
+                  <td style={{ display: 'flex', gap: 6 }}>
+                    <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVerFactura(f)}>Ver</button>
+                    <BotonComprobante tipo="compra" cabecera={f} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -3052,7 +3739,7 @@ function ConteoCompletoForm({ usuario, insumos, depositos, stock, onClose }) {
 
       onClose();
     } catch (err) {
-      setError(err.message || 'No se pudo registrar el ajuste.');
+      setError(textoError(err, 'No se pudo registrar el ajuste.'));
     } finally {
       setGuardando(false);
     }
@@ -3158,7 +3845,7 @@ function AjusteRapidoForm({ usuario, insumos, depositos, stock, onClose }) {
 
       onClose();
     } catch (err) {
-      setError(err.message || 'No se pudo registrar el ajuste.');
+      setError(textoError(err, 'No se pudo registrar el ajuste.'));
     } finally {
       setGuardando(false);
     }
@@ -3229,6 +3916,7 @@ function AjusteDetalleModal({ ajuste, onClose }) {
         </table>
       </div>
       <div className="modal-actions">
+        <BotonComprobante tipo="ajuste" cabecera={ajuste} etiqueta="Imprimir comprobante" estilo={{ padding: '8px 14px', fontSize: 13 }} />
         <button className="btn btn-primary" onClick={onClose}>Cerrar</button>
       </div>
     </Modal>
@@ -3275,7 +3963,10 @@ function AjusteInventarioView({ usuario, insumos, depositos, stock }) {
                   <td>{a.tipo === 'conteo_completo' ? 'Conteo completo' : 'Ajuste rápido'}</td>
                   <td className="qty">{(a.detalle || []).length}</td>
                   <td>{a.usuarioNombre}</td>
-                  <td><button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVerAjuste(a)}>Ver</button></td>
+                  <td style={{ display: 'flex', gap: 6 }}>
+                    <button className="btn btn-outline" style={{ padding: '5px 9px', fontSize: 12 }} onClick={() => setVerAjuste(a)}>Ver</button>
+                    <BotonComprobante tipo="ajuste" cabecera={a} />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -3695,7 +4386,7 @@ function UbicacionForm({ ubicacion, usuario, insumos, depositos, ubicaciones, pi
       }
       onClose();
     } catch (err) {
-      setError(err.message || 'No se pudo guardar.');
+      setError(textoError(err, 'No se pudo guardar.'));
     } finally {
       setGuardando(false);
     }
@@ -4432,7 +5123,7 @@ function NuevoUsuarioForm({ depositos, onClose }) {
       await secondaryAuth.signOut();
       onClose();
     } catch (err) {
-      setError(err.message || 'No se pudo crear el usuario.');
+      setError(textoError(err, 'No se pudo crear el usuario.'));
     } finally {
       setGuardando(false);
     }
@@ -4824,6 +5515,8 @@ function App() {
     );
     return unsub;
   }, []);
+
+  useEffect(() => { CONFIGURACION_EMPRESA = configuracion; }, [configuracion]);
 
   if (authUser === undefined) return <div className="loading-screen">Cargando...</div>;
   if (authUser === null) return <LoginScreen configuracion={configuracion} />;

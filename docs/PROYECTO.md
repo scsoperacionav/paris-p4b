@@ -78,6 +78,12 @@ Ver la sección "Estructura" del `README.md`. Lo propio de cada empresa vive en 
 - Panel general: préstamos pendientes y vencidos.
 - Los movimientos de un préstamo no se anulan sueltos; no cuentan como consumo en los reportes.
 
+### Eliminar operaciones (Admin)
+Desde Movimientos el Administrador puede eliminar una operación completa (por código): se borran sus movimientos y comprobantes, se revierte el stock en una transacción y queda registro en `eliminaciones` (pestaña "Eliminados"). Préstamo → arrastra sus devoluciones; devolución → el préstamo vuelve a quedar pendiente por esa cantidad. No se permite si el stock quedaría negativo. Para corregir operaciones reales se recomienda "Anular" (deja rastro en el historial).
+
+### Comprobantes A4
+Cada operación (ingreso, salida, préstamo, devolución, ajuste, anulación, compra) genera un comprobante A4 con formato común (`imprimirComprobante` / `imprimirComprobantePorCodigo` en `js/app.js`): código destacado, datos, artículos, firmas y pie con registro/impresión. Se ofrece al guardar y se reimprime desde Movimientos (botón PDF junto al código) o desde cada lista.
+
 ### Códigos de operación
 Cada operación (ingreso, salida, préstamo, devolución, ajuste, compra, anulación) tiene un código correlativo por tipo (`SAL-00012`), guardado en la cabecera (`codigo`) y en cada movimiento (`operacionCodigo`, `operacionTipo`). Contadores en `contadores/op_<tipo>`.
 
@@ -125,7 +131,8 @@ Los usuarios además tienen **depósitos asignados**: un Encargado típicamente 
 | `contadores` | Contadores atómicos (`movimientos`, `ubicaciones`) para números/códigos secuenciales | Interno |
 | `configuracion` | `empresa`: nombre y logo cargados por el Admin — **lectura pública** | Editable (Admin) |
 | `prestamos` | Préstamo: depósito, sector, fechas, días, entregado a, detalle con devuelto; estado/abierto | Solo se actualiza lo devuelto |
-| `devoluciones` | Devolución (total o parcial) de un préstamo | **Inmutable** |
+| `devoluciones` | Devolución (total o parcial) de un préstamo | **Inmutable** (salvo eliminación por Admin) |
+| `eliminaciones` | Auditoría de operaciones eliminadas (quién, cuándo, motivo, líneas) | Solo se crea |
 | `ubicaciones` | Artículo + lugar (depósito/piso/rack/fila/columna), cantidad, observación — **lectura pública** | Editable |
 | `pisos`, `racks`, `filas`, `columnas` | Catálogos de lugares para las ubicaciones | Editable |
 
@@ -150,7 +157,7 @@ Las colecciones inmutables (`movimientos`, `facturasCompra`, `salidas`, `entrada
 
 ## 9. Versión actual
 
-- `APP_VERSION` en `js/app.js`: **2.4.0** (préstamos y devoluciones; código por operación). Ver `VERSIONADO.md`.
+- `APP_VERSION` en `js/app.js`: **2.6.0** (comprobantes A4 de todas las operaciones). Ver `VERSIONADO.md`.
 - Historial completo: `CHANGELOG.md`.
 
 ## 10. Aprendizajes y decisiones de diseño clave
