@@ -3,6 +3,52 @@
 Todas las versiones y qué cambió en cada una. El número de versión visible en
 el pie del menú lateral de la app corresponde a la última entrada de acá.
 
+## [2.8.1] - 2026-12-16 — Tablas sin barra de desplazamiento
+- La página usa **todo el ancho de la pantalla** (antes se cortaba en 1200 px
+  y sobraba espacio a la derecha).
+- En las tablas, los textos largos (nombres, ubicaciones, motivos, personas)
+  **bajan a una segunda línea** en vez de estirar la tabla. Códigos,
+  cantidades, fechas, etiquetas y botones siguen en una sola línea.
+- **Ubicación en dos renglones**: el depósito arriba y el lugar debajo
+  (RACK · FILA · COLUMNA), en Artículos y Ubicaciones. Si un artículo tiene
+  varias ubicaciones, van separadas.
+- **Artículos**: la columna Subcategoría solo aparece si algún artículo la
+  tiene; la unidad va junto al mínimo ("10 unidad").
+- **Movimientos**: fecha y hora en dos renglones, espaciado más compacto, y
+  los filtros ya no ensanchan las columnas.
+- Los botones del encabezado no se parten en dos líneas y, si no entran, bajan
+  a otra fila.
+- Las celdas con botones (Editar, Eliminar, PDF…) quedan alineadas con la fila
+  (antes se desfasaban cuando la fila era alta).
+- Resultado: Artículos, Ubicaciones y Reposición entran completas sin barra en
+  una notebook (1366 px). Movimientos entra completa desde ~1500 px; en
+  pantallas más chicas solo quedan afuera los botones Anular/Eliminar.
+- Reglas: sin cambios.
+
+## [2.8.0] - 2026-12-16 — Reposición
+- **Panel general**: la tabla "Artículos por debajo del mínimo" tiene **filtro
+  por categoría**, una columna Categoría y el botón "Ir a Reposición".
+- Nueva página **Reposición** (menú):
+  - **Para reponer**: artículos en o por debajo del stock mínimo, **agrupados
+    por categoría**, con stock, mínimo, faltante y cantidad **sugerida**.
+    Filtros por categoría, depósito y buscador; opción "Incluir próximos al
+    mínimo" (alerta amarilla). Se marca por artículo o la categoría entera.
+  - Se indica la **cantidad a reponer** de cada uno (por defecto la sugerida)
+    y se genera una **Solicitud de reposición** (código `REP-00001`) con
+    fecha, a quién se solicita, solicitante y observación.
+  - Los artículos que ya están en una solicitud pendiente muestran su código.
+  - **Solicitudes**: pendientes / atendidas / anuladas, ver detalle, **imprimir
+    en A4** (firmas Solicitó / Autorizó), anular o marcar atendida.
+  - **Recibir (cargar ingreso)**: abre el Ingreso con los artículos y cantidades
+    de la solicitud ya cargados (editables) y el código REP como documento; al
+    guardarlo, la solicitud queda **Atendida** con el código del ingreso.
+- Cambio: "por debajo del mínimo" ahora considera solo artículos con **mínimo
+  mayor a 0** (antes un artículo con mínimo 0 y stock 0 aparecía como alerta).
+- Una solicitud es para un solo depósito (si hay varios, una por cada uno).
+- Config: módulo `reposicion`, `reposicion.objetivo` ('alerta' o 'minimo') y
+  prefijo `REP` en `codigos`.
+- `firestore.rules`: nueva colección `solicitudesReposicion` → **volver a publicar las reglas**.
+
 ## [2.7.1] - 2026-12-12 — Cambiar contraseña
 - Nueva opción **"Mi cuenta"** en el menú (todos los roles): datos del
   usuario (nombre, email, rol, depósitos asignados) y **cambio de contraseña**.
