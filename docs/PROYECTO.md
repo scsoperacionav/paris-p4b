@@ -81,6 +81,9 @@ Ver la sección "Estructura" del `README.md`. Lo propio de cada empresa vive en 
 ### Eliminar operaciones (Admin)
 Desde Movimientos el Administrador puede eliminar una operación completa (por código): se borran sus movimientos y comprobantes, se revierte el stock en una transacción y queda registro en `eliminaciones` (pestaña "Eliminados"). Préstamo → arrastra sus devoluciones; devolución → el préstamo vuelve a quedar pendiente por esa cantidad. No se permite si el stock quedaría negativo. Para corregir operaciones reales se recomienda "Anular" (deja rastro en el historial).
 
+### Mi cuenta
+Cualquier usuario ve sus datos y cambia su contraseña (confirma la actual con `reauthenticateWithCredential` y luego `updatePassword`). También tiene "Cerrar sesión", accesible en el celular.
+
 ### Comprobantes A4
 Cada operación (ingreso, salida, préstamo, devolución, ajuste, anulación, compra) genera un comprobante A4 con formato común (`imprimirComprobante` / `imprimirComprobantePorCodigo` en `js/app.js`): código destacado, datos, artículos, firmas y pie con registro/impresión. Se ofrece al guardar y se reimprime desde Movimientos (botón PDF junto al código) o desde cada lista.
 
@@ -152,12 +155,13 @@ app **de la empresa correspondiente** — reutilizan los globals ya cargados
 - `cargar-stock-inicial.js`: insumos + stock existente como entradas iniciales.
 - `reset-datos-operativos.js`: vacía catálogos y stock para arrancar de cero (pide escribir el ID de la empresa).
 - `reset-insumos-y-stock.js`: borra solo insumos y stock.
+- `normalizar-mayusculas.js`: pasa a MAYÚSCULAS los catálogos cargados antes de la 2.7.0 (no toca el historial).
 
 Las colecciones inmutables (`movimientos`, `facturasCompra`, `salidas`, `entradas`, `ajustesInventario`) no se pueden borrar por script ni como Admin — se vacían con "Delete collection" en Firebase Console.
 
 ## 9. Versión actual
 
-- `APP_VERSION` en `js/app.js`: **2.6.0** (comprobantes A4 de todas las operaciones). Ver `VERSIONADO.md`.
+- `APP_VERSION` en `js/app.js`: **2.7.1** (Mi cuenta: cambio de contraseña). Ver `VERSIONADO.md`.
 - Historial completo: `CHANGELOG.md`.
 
 ## 10. Aprendizajes y decisiones de diseño clave
