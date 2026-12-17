@@ -10,7 +10,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 
 // Versión de la app: se actualiza a mano en cada tanda de cambios que se sube.
 // Ver CHANGELOG.md para el detalle de qué cambió en cada versión.
-const APP_VERSION = '2.8.1';
+const APP_VERSION = '2.8.2';
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -471,22 +471,177 @@ function FotoArticuloModal({ insumo, onClose }) {
 }
 
 // Selector de foto reutilizable (formulario de artículo e ingreso)
+// ---------------------------------------------------------------------------
+// Capturar foto con la cámara (webcam de la PC o cámara del celular/tablet)
+// Usa getUserMedia: el navegador pide permiso la primera vez. Funciona en
+// páginas https (GitHub Pages) o en localhost. La imagen capturada pasa por el
+// mismo proceso que un archivo subido (se comprime y se genera la miniatura).
+// ---------------------------------------------------------------------------
+
+function mensajeErrorCamara(err) {
+  const n = (err && err.name) || '';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return 'No hay permiso para usar la cámara. Habilitalo en el candado de la barra de direcciones del navegador y volvé a intentar.';
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'No se encontró ninguna cámara conectada.';
+  if (n === 'NotReadableError' || n === 'AbortError') return 'La cámara está siendo usada por otro programa (Zoom, Teams, etc.). Cerralo y volvé a intentar.';
+  if (n === 'NotSupportedError' || n === 'TypeError') return 'Este navegador no permite usar la cámara desde esta página. Probá con Chrome o Edge actualizados.';
+  return 'No se pudo abrir la cámara.';
+}
+
+function CapturarFotoModal({ onCapturada, onClose }) {
+  const videoRef = useRef(null);
+  const streamRef = useRef(null);
+  const [camaras, setCamaras] = useState([]);
+  const [camaraId, setCamaraId] = useState('');
+  const [estado, setEstado] = useState('iniciando'); // iniciando | vivo | capturada | error
+  const [error, setError] = useState('');
+  const [captura, setCaptura] = useState(null); // dataURL
+  const [procesando, setProcesando] = useState(false);
+
+  function detener() {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+  }
+
+  async function iniciar(deviceId) {
+    detener();
+    setEstado('iniciando');
+    setError('');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setError('Este navegador no permite usar la cámara (o la página no está en https).');
+      setEstado('error');
+      return;
+    }
+    try {
+      const video = deviceId
+        ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 960 } }
+        : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 } };
+      const stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      // Lista de cámaras (los nombres aparecen recién después de dar permiso)
+      const dispositivos = await navigator.mediaDevices.enumerateDevices();
+      const lista = dispositivos.filter((d) => d.kind === 'videoinput');
+      setCamaras(lista);
+      const actual = stream.getVideoTracks()[0];
+      const ajustes = actual && actual.getSettings ? actual.getSettings() : {};
+      setCamaraId(ajustes.deviceId || deviceId || (lista[0] && lista[0].deviceId) || '');
+      setEstado('vivo');
+    } catch (err) {
+      setError(mensajeErrorCamara(err));
+      setEstado('error');
+    }
+  }
+
+  useEffect(() => {
+    iniciar();
+    return detener; // apaga la cámara al cerrar la ventana
+  }, []);
+
+  function capturar() {
+    const v = videoRef.current;
+    if (!v || !v.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = v.videoWidth;
+    canvas.height = v.videoHeight;
+    canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height);
+    setCaptura(canvas.toDataURL('image/jpeg', 0.92));
+    setEstado('capturada');
+  }
+
+  async function usarFoto() {
+    setProcesando(true);
+    try {
+      const blob = await (await fetch(captura)).blob();
+      const archivo = new File([blob], 'captura.jpg', { type: 'image/jpeg' });
+      const foto = await prepararFotoArticulo(archivo);
+      detener();
+      if (foto) onCapturada(foto);
+    } catch (err) {
+      setError('No se pudo procesar la foto.');
+      setProcesando(false);
+    }
+  }
+
+  function cerrar() {
+    detener();
+    onClose();
+  }
+
+  return (
+    <Modal title="Capturar foto" onClose={cerrar}>
+      {camaras.length > 1 && estado !== 'error' && (
+        <div className="field">
+          <label>Cámara</label>
+          <select value={camaraId} onChange={(e) => { setCaptura(null); iniciar(e.target.value); }}>
+            {camaras.map((c, i) => <option key={c.deviceId || i} value={c.deviceId}>{c.label || `Cámara ${i + 1}`}</option>)}
+          </select>
+        </div>
+      )}
+
+      <div style={{ position: 'relative', background: '#111', borderRadius: 8, overflow: 'hidden', aspectRatio: '4 / 3', display: estado === 'error' ? 'none' : 'block' }}>
+        <video ref={videoRef} playsInline muted style={{ width: '100%', height: '100%', objectFit: 'contain', display: estado === 'capturada' ? 'none' : 'block' }} />
+        {estado === 'capturada' && captura && <img src={captura} alt="Captura" style={{ width: '100%', height: '100%', objectFit: 'contain' }} />}
+        {estado === 'iniciando' && (
+          <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ddd', fontSize: 13 }}>
+            Abriendo la cámara… (si el navegador pregunta, tocá "Permitir")
+          </div>
+        )}
+      </div>
+
+      {error && <div className="error-text" style={{ marginTop: 10 }}>{error}</div>}
+
+      <div className="modal-actions">
+        <button type="button" className="btn btn-outline" onClick={cerrar}>Cancelar</button>
+        {estado === 'error' && <button type="button" className="btn btn-outline" onClick={() => iniciar(camaraId)}>Reintentar</button>}
+        {estado === 'vivo' && <button type="button" className="btn btn-primary" onClick={capturar}>📷 Capturar</button>}
+        {estado === 'capturada' && (
+          <React.Fragment>
+            <button type="button" className="btn btn-outline" onClick={() => { setCaptura(null); setEstado('vivo'); }}>Repetir</button>
+            <button type="button" className="btn btn-primary" disabled={procesando} onClick={usarFoto}>{procesando ? 'Procesando...' : 'Usar esta foto'}</button>
+          </React.Fragment>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+// Dos formas de cargar la foto: subir un archivo o capturarla con la cámara.
 function SelectorFotoArticulo({ preview, onElegir, onQuitar, compacto }) {
   const inputRef = useRef(null);
+  const [camara, setCamara] = useState(false);
+  const hayCamara = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   async function manejar(e) {
     const foto = await prepararFotoArticulo(e.target.files[0]);
     e.target.value = '';
     if (foto) onElegir(foto);
   }
+  const estiloBtn = { padding: compacto ? '3px 8px' : '6px 10px', fontSize: 12 };
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: compacto ? 4 : 0 }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: compacto ? 4 : 0, flexWrap: 'wrap' }}>
       {preview && <img src={preview} alt="Foto" style={{ width: compacto ? 32 : 90, height: compacto ? 32 : 90, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--border)' }} />}
-      <input ref={inputRef} type="file" accept="image/png, image/jpeg, image/webp" capture="environment" style={{ display: 'none' }} onChange={manejar} />
-      <button type="button" className="btn btn-outline" style={{ padding: compacto ? '3px 8px' : '6px 10px', fontSize: 12 }} onClick={() => inputRef.current.click()}>
-        {preview ? 'Cambiar foto' : (compacto ? '+ Foto' : 'Agregar foto')}
+      {/* Sin "capture": en el celular deja elegir entre galería y cámara */}
+      <input ref={inputRef} type="file" accept="image/png, image/jpeg, image/webp" style={{ display: 'none' }} onChange={manejar} />
+      <button type="button" className="btn btn-outline" style={estiloBtn} onClick={() => inputRef.current.click()} title="Subir una imagen desde un archivo">
+        {preview ? (compacto ? 'Cambiar' : 'Cambiar foto') : (compacto ? '+ Foto' : 'Agregar foto')}
       </button>
+      {hayCamara && (
+        <button type="button" className="btn btn-outline" style={estiloBtn} onClick={() => setCamara(true)} title="Tomar la foto con la cámara (webcam)">
+          {compacto ? '📷' : 'Capturar foto'}
+        </button>
+      )}
       {preview && onQuitar && (
-        <button type="button" className="btn btn-danger" style={{ padding: compacto ? '3px 8px' : '6px 10px', fontSize: 12 }} onClick={onQuitar}>Quitar</button>
+        <button type="button" className="btn btn-danger" style={estiloBtn} onClick={onQuitar}>Quitar</button>
+      )}
+      {camara && (
+        <CapturarFotoModal
+          onCapturada={(foto) => { setCamara(false); onElegir(foto); }}
+          onClose={() => setCamara(false)}
+        />
       )}
     </div>
   );

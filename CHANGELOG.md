@@ -3,6 +3,20 @@
 Todas las versiones y qué cambió en cada una. El número de versión visible en
 el pie del menú lateral de la app corresponde a la última entrada de acá.
 
+## [2.8.2] - 2026-12-17 — Capturar foto con la cámara
+- En la foto del artículo, además de **"Agregar foto"** (subir un archivo),
+  nuevo botón **"Capturar foto"**: abre la webcam (o la cámara del celular),
+  muestra la imagen en vivo y permite **Capturar**, **Repetir** y **Usar esta
+  foto**. Si hay varias cámaras, se elige cuál usar.
+- También en el **Ingreso**, para artículos nuevos (botón 📷 junto a "+ Foto").
+- La foto capturada se comprime y guarda igual que una subida (miniatura +
+  imagen grande). La cámara se apaga al cerrar la ventana.
+- Mensajes claros si no hay permiso, no hay cámara conectada o la está usando
+  otro programa.
+- En el celular, "Agregar foto" ahora deja elegir entre galería y cámara
+  (antes abría solo la cámara).
+- Reglas: sin cambios.
+
 ## [2.8.1] - 2026-12-16 — Tablas sin barra de desplazamiento
 - La página usa **todo el ancho de la pantalla** (antes se cortaba en 1200 px
   y sobraba espacio a la derecha).
