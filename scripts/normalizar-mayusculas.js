@@ -22,7 +22,7 @@
 const MAYUS = (v) => (typeof v === "string" ? v.toLocaleUpperCase(CONFIG.regional.locale) : v);
 
 const CAMPOS = {
-  insumos: ["nombre", "subcategoria", "proveedor"],
+  insumos: ["nombre", "subcategoria", "proveedor", "codigoOrigen"],
   depositos: ["nombre", "direccion"],
   sectores: ["nombre"],
   proveedores: ["nombre", "direccion"],

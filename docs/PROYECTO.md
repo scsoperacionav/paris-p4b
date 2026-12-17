@@ -165,7 +165,7 @@ Las colecciones inmutables (`movimientos`, `facturasCompra`, `salidas`, `entrada
 
 ## 9. Versión actual
 
-- `APP_VERSION` en `js/app.js`: **2.8.2** (capturar la foto del artículo con la webcam). Ver `VERSIONADO.md`.
+- `APP_VERSION` en `js/app.js`: **2.9.0** (códigos de artículo: interno automático, barras y origen). Ver `VERSIONADO.md`.
 - Historial completo: `CHANGELOG.md`.
 
 ## 10. Aprendizajes y decisiones de diseño clave

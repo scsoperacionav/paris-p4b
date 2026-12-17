@@ -66,6 +66,8 @@
       unidadesMedida: ['unidad', 'kg', 'g', 'litro', 'ml', 'caja', 'paquete', 'metro'],
       unidadPorDefecto: 'unidad',
       factorAlertaMedia: 1.5,
+      codigoBarrasObligatorio: false, // exigir código de barras al crear/editar
+      codigoOrigenObligatorio: false, // exigir código de origen al crear/editar
     },
     // Préstamos (salen del depósito y vuelven; admiten devolución parcial)
     prestamos: {
@@ -79,6 +81,7 @@
       prefijos: {
         ingreso: 'ING', salida: 'SAL', prestamo: 'PRE', devolucion: 'DEV',
         ajuste: 'AJU', compra: 'COM', anulacion: 'ANU', reposicion: 'REP',
+        articulo: 'ART', // código interno de cada artículo
       },
     },
     // Reposición: cantidad sugerida para reponer

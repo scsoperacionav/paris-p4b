@@ -10,7 +10,7 @@ const { useState, useEffect, useMemo, useRef } = React;
 
 // Versión de la app: se actualiza a mano en cada tanda de cambios que se sube.
 // Ver CHANGELOG.md para el detalle de qué cambió en cada versión.
-const APP_VERSION = '2.8.2';
+const APP_VERSION = '2.9.0';
 
 // ---------------------------------------------------------------------------
 // Utilidades
@@ -663,9 +663,56 @@ async function sincronizarUbicacionesDeArticulo(insumoId) {
   }
 }
 
-function InsumoForm({ insumo, categorias, onClose }) {
-  const [form, setForm] = useState(insumo || {
-    nombre: '', categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: '', activo: true,
+// ---------------------------------------------------------------------------
+// Códigos del artículo
+//   codigo        → código INTERNO, automático y correlativo (ART-00001…),
+//                   se asigna al crear el artículo y no se edita.
+//   codigoBarras  → lo carga el operador (o se escanea). No se repite.
+//   codigoOrigen  → código del proveedor / origen; lo carga el operador.
+// En los formularios se puede escribir o escanear cualquiera de los dos
+// primeros en lugar del nombre (ver buscarArticulo).
+// ---------------------------------------------------------------------------
+
+async function crearArticulo(datos) {
+  const codigo = await siguienteCodigoOperacion('articulo');
+  const completo = { codigoBarras: '', codigoOrigen: '', fotoMini: '', ...datos, codigo };
+  const ref = await db.collection('insumos').add(completo);
+  return { id: ref.id, ...completo };
+}
+
+// Busca un artículo por nombre, código interno o código de barras (exactos)
+function buscarArticulo(insumos, texto) {
+  const t = String(texto || '').trim().toLowerCase();
+  if (!t) return undefined;
+  return insumos.find((i) => (i.nombre || '').trim().toLowerCase() === t)
+    || insumos.find((i) => (i.codigo || '').toLowerCase() === t)
+    || insumos.find((i) => (i.codigoBarras || '').trim().toLowerCase() === t);
+}
+
+// Texto secundario en las listas desplegables de artículos
+function etiquetaArticulo(i) {
+  return [i.codigo, i.codigoBarras].filter(Boolean).join(' · ');
+}
+
+// Debajo del campo: qué artículo se encontró (útil al escanear un código)
+function ArticuloEncontrado({ insumo, texto }) {
+  const porCodigo = (insumo.nombre || '').trim().toLowerCase() !== String(texto || '').trim().toLowerCase();
+  return (
+    <React.Fragment>
+      {porCodigo && <strong style={{ color: 'var(--text)' }}>{insumo.nombre}</strong>}
+      {insumo.codigo && <span className="qty" style={{ fontSize: 11.5 }}>{insumo.codigo}</span>}
+    </React.Fragment>
+  );
+}
+
+// Un texto que parece un código de barras (EAN/UPC: solo números, 8 a 14)
+function pareceCodigoBarras(texto) {
+  return /^\d{8,14}$/.test(String(texto || '').trim());
+}
+
+function InsumoForm({ insumo, insumos = [], categorias, onClose }) {
+  const [form, setForm] = useState(insumo ? { codigoBarras: '', codigoOrigen: '', ...insumo } : {
+    nombre: '', codigoBarras: '', codigoOrigen: '', categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: '', activo: true,
   });
   // undefined = sin cambios · null = quitar · { grande, mini } = nueva foto
   const [fotoNueva, setFotoNueva] = useState(undefined);
@@ -689,16 +736,29 @@ function InsumoForm({ insumo, categorias, onClose }) {
     setError('');
     setGuardando(true);
     try {
-      const { id, fotoMini, ...resto } = form;
-      const data = { ...resto, nombre: form.nombre.trim(), stockMinimo: Number(form.stockMinimo) || 0 };
+      const { id, fotoMini, codigo, ...resto } = form;
+      const data = {
+        ...resto,
+        nombre: form.nombre.trim(),
+        codigoBarras: String(form.codigoBarras || '').trim(),
+        codigoOrigen: String(form.codigoOrigen || '').trim(),
+        stockMinimo: Number(form.stockMinimo) || 0,
+      };
+      if (CONFIG.insumos.codigoBarrasObligatorio && !data.codigoBarras) throw new Error('Cargá el código de barras.');
+      if (CONFIG.insumos.codigoOrigenObligatorio && !data.codigoOrigen) throw new Error('Cargá el código de origen.');
+      // El código de barras no se puede repetir entre artículos
+      if (data.codigoBarras) {
+        const otro = insumos.find((i) => i.id !== (insumo && insumo.id) && (i.codigoBarras || '').trim().toLowerCase() === data.codigoBarras.toLowerCase());
+        if (otro) throw new Error(`El código de barras ${data.codigoBarras} ya está cargado en "${otro.nombre}"${otro.codigo ? ` (${otro.codigo})` : ''}.`);
+      }
       let insumoId;
       if (insumo) {
         insumoId = insumo.id;
-        await db.collection('insumos').doc(insumoId).update(data);
+        // Si era un artículo viejo sin código interno, se le asigna al guardarlo
+        const extra = insumo.codigo ? {} : { codigo: await siguienteCodigoOperacion('articulo') };
+        await db.collection('insumos').doc(insumoId).update({ ...data, ...extra });
       } else {
-        const ref = db.collection('insumos').doc();
-        insumoId = ref.id;
-        await ref.set({ ...data, fotoMini: '' });
+        insumoId = (await crearArticulo(data)).id;
       }
       if (fotoNueva !== undefined) await guardarFotoArticulo(insumoId, fotoNueva);
       if (insumo) await sincronizarUbicacionesDeArticulo(insumoId);
@@ -715,6 +775,34 @@ function InsumoForm({ insumo, categorias, onClose }) {
         <div className="field">
           <label>Nombre</label>
           <input required value={form.nombre} onChange={(e) => setForm({ ...form, nombre: e.target.value })} />
+        </div>
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <div className="field" style={{ flex: '1 1 140px' }}>
+            <label>Código interno</label>
+            <input value={(insumo && insumo.codigo) || 'Se asigna al guardar'} disabled style={{ fontFamily: 'var(--font-mono)', background: '#F5F6F9' }} />
+            <div className="hint">Automático, no se edita.</div>
+          </div>
+          <div className="field" style={{ flex: '1 1 170px' }}>
+            <label>Código de barras{CONFIG.insumos.codigoBarrasObligatorio ? '' : ' (opcional)'}</label>
+            <input
+              required={!!CONFIG.insumos.codigoBarrasObligatorio}
+              value={form.codigoBarras || ''}
+              onChange={(e) => setForm({ ...form, codigoBarras: e.target.value })}
+              onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault(); }}
+              placeholder="Escribilo o escanealo"
+              style={{ fontFamily: 'var(--font-mono)' }}
+            />
+          </div>
+          <div className="field" style={{ flex: '1 1 170px' }}>
+            <label>Código de origen{CONFIG.insumos.codigoOrigenObligatorio ? '' : ' (opcional)'}</label>
+            <input
+              required={!!CONFIG.insumos.codigoOrigenObligatorio}
+              value={form.codigoOrigen || ''}
+              onChange={(e) => setForm({ ...form, codigoOrigen: e.target.value })}
+              placeholder="Código del proveedor / origen"
+              style={{ fontFamily: 'var(--font-mono)' }}
+            />
+          </div>
         </div>
         <div className="field">
           <label>Foto (opcional)</label>
@@ -792,7 +880,32 @@ function InsumosView({ usuario, insumos, categorias, ubicaciones = [] }) {
     return c ? c.nombre : '-';
   }
 
-  const visibles = insumos.filter((i) => !busqueda || i.nombre.toLowerCase().includes(busqueda.toLowerCase()));
+  const visibles = insumos
+    .filter((i) => {
+      if (!busqueda) return true;
+      const t = busqueda.toLowerCase().trim();
+      return [i.nombre, i.codigo, i.codigoBarras, i.codigoOrigen].some((v) => (v || '').toLowerCase().includes(t));
+    })
+    .sort((a, b) => (a.codigo || 'ZZZ').localeCompare(b.codigo || 'ZZZ') || a.nombre.localeCompare(b.nombre));
+  const sinCodigo = insumos.filter((i) => !i.codigo);
+  const [asignando, setAsignando] = useState(false);
+
+  // Artículos cargados antes de la v2.9.0: se les asigna código interno, en orden alfabético
+  async function asignarCodigos() {
+    if (!confirm(`Asignar código interno a ${sinCodigo.length} ${L.pl('insumo')} que no lo tienen (en orden alfabético)?`)) return;
+    setAsignando(true);
+    try {
+      const orden = sinCodigo.slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
+      for (const i of orden) {
+        const codigo = await siguienteCodigoOperacion('articulo');
+        await db.collection('insumos').doc(i.id).update({ codigo });
+      }
+    } catch (err) {
+      alert(textoError(err, 'No se pudieron asignar los códigos.'));
+    } finally {
+      setAsignando(false);
+    }
+  }
   // La columna Subcategoría solo se muestra si algún artículo la tiene cargada
   const conSubcategorias = insumos.some((i) => i.subcategoria);
 
@@ -811,9 +924,16 @@ function InsumosView({ usuario, insumos, categorias, ubicaciones = [] }) {
         )}
       </div>
 
+      {puedeEscribir && sinCodigo.length > 0 && (
+        <div className="card" style={{ marginBottom: 14, padding: '10px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 13.5 }}>Hay <strong>{sinCodigo.length}</strong> {sinCodigo.length === 1 ? L.sl('insumo') : L.pl('insumo')} sin código interno (cargados antes de la v2.9.0).</span>
+          <button className="btn btn-primary" disabled={asignando} onClick={asignarCodigos}>{asignando ? 'Asignando...' : 'Asignar códigos'}</button>
+        </div>
+      )}
+
       {insumos.length > 0 && (
         <div className="filters-row">
-          <input placeholder={`Buscar ${L.sl('insumo')}...`} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} />
+          <input placeholder={`Buscar por nombre, código, código de barras u origen...`} value={busqueda} onChange={(e) => setBusqueda(e.target.value)} style={{ minWidth: 320 }} />
         </div>
       )}
 
@@ -822,7 +942,7 @@ function InsumosView({ usuario, insumos, categorias, ubicaciones = [] }) {
           <table>
             <thead>
               <tr>
-                <th></th><th>Nombre</th><th>Categoría</th>{conSubcategorias && <th>Subcategoría</th>}<th>Mínimo</th>{conUbicaciones && <th>{L.s('ubicacion')}</th>}
+                <th></th><th>Código</th><th>Nombre</th><th>Categoría</th>{conSubcategorias && <th>Subcategoría</th>}<th>Mínimo</th>{conUbicaciones && <th>{L.s('ubicacion')}</th>}
                 {puedeEscribir && <th></th>}
               </tr>
             </thead>
@@ -830,6 +950,11 @@ function InsumosView({ usuario, insumos, categorias, ubicaciones = [] }) {
               {visibles.map((i) => (
                 <tr key={i.id}>
                   <td style={{ width: 48 }}><MiniaturaArticulo insumo={i} onClick={i.fotoMini ? () => setVerFoto(i) : undefined} /></td>
+                  <td className="nowrap" style={{ lineHeight: 1.35 }}>
+                    <div className="qty" style={{ fontWeight: 600 }}>{i.codigo || <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>sin código</span>}</div>
+                    {i.codigoBarras && <div className="qty" style={{ fontSize: 11.5, color: 'var(--text-muted)' }} title="Código de barras">▮▯ {i.codigoBarras}</div>}
+                    {i.codigoOrigen && <div className="qty" style={{ fontSize: 11.5, color: 'var(--text-muted)' }} title="Código de origen">Orig. {i.codigoOrigen}</div>}
+                  </td>
                   <td style={{ minWidth: 180 }}>{i.nombre}</td>
                   <td>{nombreCategoria(i.categoriaId)}</td>
                   {conSubcategorias && <td>{i.subcategoria || '-'}</td>}
@@ -858,6 +983,7 @@ function InsumosView({ usuario, insumos, categorias, ubicaciones = [] }) {
       {modalInsumo && (
         <InsumoForm
           insumo={modalInsumo === 'nuevo' ? null : modalInsumo}
+          insumos={insumos}
           categorias={categorias}
           onClose={() => setModalInsumo(null)}
         />
@@ -1331,8 +1457,7 @@ function RegistrarSalidaForm({ usuario, insumos, depositos, sectores, onClose })
   }
 
   function insumoPorNombre(texto) {
-    const t = texto.trim().toLowerCase();
-    return insumos.find((i) => i.nombre.trim().toLowerCase() === t);
+    return buscarArticulo(insumos, texto); // nombre, código interno o código de barras
   }
 
   async function guardar(e) {
@@ -1437,7 +1562,7 @@ function RegistrarSalidaForm({ usuario, insumos, depositos, sectores, onClose })
         <label style={{ fontSize: 12.5, fontWeight: 500, display: 'block', marginBottom: 6 }}>Detalle de {L.pl('insumo')}</label>
 
         <datalist id="lista-insumos-catalogo-salida">
-          {insumos.map((i) => <option key={i.id} value={i.nombre} />)}
+          {insumos.map((i) => <option key={i.id} value={i.nombre} label={etiquetaArticulo(i)} />)}
         </datalist>
 
         <table className="detalle-table">
@@ -1468,6 +1593,7 @@ function RegistrarSalidaForm({ usuario, insumos, depositos, sectores, onClose })
                     {existe && (
                       <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
                         <MiniaturaArticulo insumo={insumoPorNombre(l.insumoTexto)} tamano={28} />
+                        <ArticuloEncontrado insumo={insumoPorNombre(l.insumoTexto)} texto={l.insumoTexto} />
                         Unidad: {insumoPorNombre(l.insumoTexto).unidadMedida}
                       </div>
                     )}
@@ -1622,8 +1748,7 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, proveedores, onClos
     setLineas((ls) => (ls.length > 1 ? ls.filter((l) => l.key !== key) : ls));
   }
   function insumoPorNombre(texto) {
-    const t = texto.trim().toLowerCase();
-    return insumos.find((i) => i.nombre.trim().toLowerCase() === t);
+    return buscarArticulo(insumos, texto); // nombre, código interno o código de barras
   }
 
   // Resuelve el origen elegido a { texto, proveedorId }
@@ -1668,14 +1793,14 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, proveedores, onClos
       for (const linea of lineasValidas) {
         let insumo = insumoPorNombre(linea.insumoTexto) || creadosEnEsteIngreso[linea.insumoTexto.trim().toLowerCase()];
         if (!insumo) {
-          const nuevoRef = await db.collection('insumos').add({
-            nombre: linea.insumoTexto.trim(),
+          // Si lo que se escaneó/escribió es un código de barras, se guarda como tal
+          const texto = linea.insumoTexto.trim();
+          insumo = await crearArticulo({
+            nombre: texto, codigoBarras: pareceCodigoBarras(texto) ? texto : '',
             categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: origen.texto, activo: true,
-            fotoMini: '',
           });
-          insumo = { id: nuevoRef.id, nombre: linea.insumoTexto.trim() };
-          creadosEnEsteIngreso[linea.insumoTexto.trim().toLowerCase()] = insumo;
-          if (linea.foto) await guardarFotoArticulo(nuevoRef.id, linea.foto);
+          creadosEnEsteIngreso[texto.toLowerCase()] = insumo;
+          if (linea.foto) await guardarFotoArticulo(insumo.id, linea.foto);
         }
         const cantidad = Number(linea.cantidad);
         const precioUnitario = conValores && linea.precioUnitario !== '' ? Number(linea.precioUnitario) : null;
@@ -1755,7 +1880,7 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, proveedores, onClos
 
         <label style={{ fontSize: 12.5, fontWeight: 500, display: 'block', marginBottom: 6 }}>Detalle de {L.pl('insumo')}</label>
         <datalist id="lista-insumos-catalogo-entrada">
-          {insumos.map((i) => <option key={i.id} value={i.nombre} />)}
+          {insumos.map((i) => <option key={i.id} value={i.nombre} label={etiquetaArticulo(i)} />)}
         </datalist>
         <table className="detalle-table">
           <thead>
@@ -1797,7 +1922,7 @@ function RegistrarEntradaForm({ usuario, insumos, depositos, proveedores, onClos
                     )}
                     {insumo && (
                       <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                        <MiniaturaArticulo insumo={insumo} tamano={28} /> Unidad: {insumo.unidadMedida}
+                        <MiniaturaArticulo insumo={insumo} tamano={28} /> <ArticuloEncontrado insumo={insumo} texto={l.insumoTexto} /> Unidad: {insumo.unidadMedida}
                       </div>
                     )}
                   </td>
@@ -1982,8 +2107,7 @@ function PrestamoForm({ usuario, insumos, depositos, sectores, stock, onClose })
     setLineas((ls) => ls.map((l) => (l.key === key ? { ...l, [campo]: valor } : l)));
   }
   function insumoPorNombre(texto) {
-    const t = texto.trim().toLowerCase();
-    return insumos.find((i) => i.nombre.trim().toLowerCase() === t);
+    return buscarArticulo(insumos, texto); // nombre, código interno o código de barras
   }
   function stockDisponible(insumo) {
     const s = stock[stockDocId(insumo.id, cabecera.depositoId)];
@@ -2098,7 +2222,7 @@ function PrestamoForm({ usuario, insumos, depositos, sectores, stock, onClose })
 
         <label style={{ fontSize: 12.5, fontWeight: 500, display: 'block', marginBottom: 6 }}>{L.p('insumo')} prestad{L.o('insumo')}s</label>
         <datalist id="lista-articulos-prestamo">
-          {insumos.map((i) => <option key={i.id} value={i.nombre} />)}
+          {insumos.map((i) => <option key={i.id} value={i.nombre} label={etiquetaArticulo(i)} />)}
         </datalist>
         <table className="detalle-table">
           <thead><tr><th className="col-item">Ítem</th><th>Descripción</th><th className="col-cantidad">Cantidad</th><th className="col-quitar"></th></tr></thead>
@@ -2113,7 +2237,7 @@ function PrestamoForm({ usuario, insumos, depositos, sectores, stock, onClose })
                     {l.insumoTexto.trim() && !ins && <div className="hint" style={{ color: 'var(--danger)' }}>No existe en el catálogo.</div>}
                     {ins && (
                       <div className="hint" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4 }}>
-                        <MiniaturaArticulo insumo={ins} tamano={28} /> Disponible: {stockDisponible(ins)} {ins.unidadMedida}
+                        <MiniaturaArticulo insumo={ins} tamano={28} /> <ArticuloEncontrado insumo={ins} texto={l.insumoTexto} /> Disponible: {stockDisponible(ins)} {ins.unidadMedida}
                       </div>
                     )}
                   </td>
@@ -4073,8 +4197,7 @@ function RegistrarFacturaCompraForm({ usuario, insumos, depositos, proveedores, 
   }
 
   function insumoPorNombre(texto) {
-    const t = texto.trim().toLowerCase();
-    return insumos.find((i) => i.nombre.trim().toLowerCase() === t);
+    return buscarArticulo(insumos, texto); // nombre, código interno o código de barras
   }
 
   const total = lineas.reduce((acc, l) => acc + (Number(l.cantidad) || 0) * (Number(l.precioUnitario) || 0), 0);
@@ -4116,11 +4239,11 @@ function RegistrarFacturaCompraForm({ usuario, insumos, depositos, proveedores, 
 
         // Si el nombre escrito no coincide con ningún insumo del catálogo, se crea uno nuevo.
         if (!insumo) {
-          const nuevoRef = await db.collection('insumos').add({
-            nombre: linea.insumoTexto.trim(),
+          const texto = linea.insumoTexto.trim();
+          insumo = await crearArticulo({
+            nombre: texto, codigoBarras: pareceCodigoBarras(texto) ? texto : '',
             categoriaId: '', subcategoria: '', unidadMedida: UNIDAD_POR_DEFECTO, stockMinimo: 0, proveedor: proveedor.nombre, activo: true,
           });
-          insumo = { id: nuevoRef.id, nombre: linea.insumoTexto.trim() };
         }
 
         const cantidad = Number(linea.cantidad);
@@ -4197,7 +4320,7 @@ function RegistrarFacturaCompraForm({ usuario, insumos, depositos, proveedores, 
         <label style={{ fontSize: 12.5, fontWeight: 500, display: 'block', marginBottom: 6 }}>Detalle de {L.pl('insumo')}</label>
 
         <datalist id="lista-insumos-catalogo">
-          {insumos.map((i) => <option key={i.id} value={i.nombre} />)}
+          {insumos.map((i) => <option key={i.id} value={i.nombre} label={etiquetaArticulo(i)} />)}
         </datalist>
 
         <table className="detalle-table">
@@ -4379,8 +4502,8 @@ function exportarTomaInventarioPDF(deposito, filasInsumos, configuracion) {
 
   doc.autoTable({
     startY: y,
-    head: [[L.s('insumo'), 'Unidad', 'Stock sistema', 'Cantidad contada', 'Diferencia']],
-    body: filasInsumos.map((i) => [i.nombre, i.unidadMedida, i.stockSistema, '', '']),
+    head: [['Código', L.s('insumo'), 'Unidad', 'Stock sistema', 'Cantidad contada', 'Diferencia']],
+    body: filasInsumos.map((i) => [i.codigo, i.nombre, i.unidadMedida, i.stockSistema, '', '']),
     styles: { fontSize: 8, cellPadding: 3 },
     headStyles: { fillColor: colorPDF() },
     columnStyles: {
@@ -4406,6 +4529,7 @@ function TomaInventarioView({ usuario, insumos, depositos, stock, configuracion 
     return insumos
       .map((i) => ({
         id: i.id,
+        codigo: i.codigo || '',
         nombre: i.nombre,
         unidadMedida: i.unidadMedida,
         stockSistema: (stock[stockDocId(i.id, deposito.id)] || {}).cantidad || 0,
@@ -4473,6 +4597,7 @@ function ConteoCompletoForm({ usuario, insumos, depositos, stock, onClose }) {
     return insumos
       .map((i) => ({
         id: i.id,
+        codigo: i.codigo || '',
         nombre: i.nombre,
         unidadMedida: i.unidadMedida,
         stockSistema: (stock[stockDocId(i.id, deposito.id)] || {}).cantidad || 0,
@@ -4593,7 +4718,7 @@ function AjusteRapidoForm({ usuario, insumos, depositos, stock, onClose }) {
   const [guardando, setGuardando] = useState(false);
 
   const deposito = depositos.find((d) => d.id === depositoId);
-  const insumo = insumos.find((i) => i.nombre.trim().toLowerCase() === insumoTexto.trim().toLowerCase());
+  const insumo = buscarArticulo(insumos, insumoTexto);
   const stockSistema = insumo && deposito ? ((stock[stockDocId(insumo.id, deposito.id)] || {}).cantidad || 0) : null;
   const diferencia = stockSistema !== null && cantidadReal !== '' ? Number(cantidadReal) - stockSistema : null;
 
@@ -4651,7 +4776,7 @@ function AjusteRapidoForm({ usuario, insumos, depositos, stock, onClose }) {
         <div className="field">
           <label>{L.s('insumo')}</label>
           <datalist id="lista-insumos-ajuste">
-            {insumos.map((i) => <option key={i.id} value={i.nombre} />)}
+            {insumos.map((i) => <option key={i.id} value={i.nombre} label={etiquetaArticulo(i)} />)}
           </datalist>
           <input list="lista-insumos-ajuste" placeholder="Escribí para buscar" value={insumoTexto} onChange={(e) => setInsumoTexto(e.target.value)} />
         </div>
@@ -5127,7 +5252,7 @@ function UbicacionForm({ ubicacion, usuario, insumos, depositos, ubicaciones, pi
   const [guardando, setGuardando] = useState(false);
   const [error, setError] = useState('');
 
-  const articulo = insumos.find((i) => i.nombre.trim().toLowerCase() === articuloTexto.trim().toLowerCase());
+  const articulo = buscarArticulo(insumos, articuloTexto);
   const listas = { piso: pisos, rack: racks, fila: filas, columna: columnas };
 
   function nombreDe(lista, id) {
@@ -5216,7 +5341,7 @@ function UbicacionForm({ ubicacion, usuario, insumos, depositos, ubicaciones, pi
         )}
 
         <datalist id="lista-articulos-ubicacion">
-          {insumos.map((i) => <option key={i.id} value={i.nombre} />)}
+          {insumos.map((i) => <option key={i.id} value={i.nombre} label={etiquetaArticulo(i)} />)}
         </datalist>
         <div style={{ display: 'flex', gap: 14, alignItems: 'flex-start' }}>
           <MiniaturaArticulo insumo={articulo} tamano={72} />
@@ -5608,6 +5733,7 @@ function ReportesView({ usuario, insumos, depositos, sectores, stock, configurac
         if (filtrosStock.alerta && alerta !== filtrosStock.alerta) return;
 
         out.push({
+          Codigo: insumo.codigo || '',
           [L.s('insumo')]: insumo.nombre,
           [L.s('deposito')]: dep.nombre,
           Cantidad: cantidad,

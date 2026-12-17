@@ -22,8 +22,9 @@
 const MOTIVO = "Stock inicial (carga desde planilla existente)";
 const CREAR_DEPOSITOS = true;
 
-// [nombre, cantidad, depósito, categoría, subcategoría, unidad, stockMínimo, costoUnitario]
+// [nombre, cantidad, depósito, categoría, subcategoría, unidad, stockMínimo, costoUnitario, códigoBarras, códigoOrigen]
 // Solo nombre, cantidad y depósito son obligatorios. costoUnitario: null si no se sabe.
+// El código interno (ART-00001…) lo asigna el sistema.
 const PRODUCTOS = [
   // ["Detergente 5 litros", 70, "Depósito Central", "Limpieza", "Pisos y superficies", "unidad", 10, 25000],
   // ["Vaso 180 ml x100", 134, "Depósito Central", "Cafetería", "Vasos", "paquete", 20, null],
@@ -60,7 +61,7 @@ async function cargarStockInicial() {
   let insumosCreados = 0, entradas = 0, errores = 0;
 
   for (const fila of PRODUCTOS) {
-    const [nombre, cantidad, depNombre, catNombre, subcat, unidad, minimo, costo] = fila;
+    const [nombre, cantidad, depNombre, catNombre, subcat, unidad, minimo, costo, codigoBarras, codigoOrigen] = fila;
     try {
       // Depósito
       const claveDep = String(depNombre || "").trim().toLowerCase();
@@ -94,9 +95,11 @@ async function cargarStockInicial() {
           nombre: String(nombre).trim(), categoriaId, subcategoria: subcat || "",
           unidadMedida: unidad || CONFIG.insumos.unidadPorDefecto, stockMinimo: Number(minimo) || 0,
           proveedor: "", activo: true,
+          codigoBarras: codigoBarras ? String(codigoBarras).trim() : "",
+          codigoOrigen: codigoOrigen ? String(codigoOrigen).trim() : "",
         };
-        const ref = await db.collection("insumos").add(datos);
-        insumo = insumos[claveIns] = { id: ref.id, ...datos };
+        // crearArticulo() asigna el código interno automático (ART-00001…)
+        insumo = insumos[claveIns] = await crearArticulo(datos);
         insumosCreados++;
       }
 

@@ -3,6 +3,33 @@
 Todas las versiones y qué cambió en cada una. El número de versión visible en
 el pie del menú lateral de la app corresponde a la última entrada de acá.
 
+## [2.9.0] - 2026-12-17 — Códigos de artículo
+- Cada artículo tiene ahora tres códigos:
+  - **Código interno**: lo asigna el sistema automáticamente y es correlativo
+    (**ART-00001**, ART-00002…). No se edita y no se repite nunca.
+  - **Código de barras**: lo carga el operador (escribiéndolo o con lector).
+    No se puede repetir entre artículos.
+  - **Código de origen**: el código del proveedor / origen; lo carga el
+    operador. Puede repetirse.
+- En **Artículos**: nueva columna "Código" (interno, y debajo barras y
+  origen), orden por código y búsqueda por nombre o cualquiera de los códigos.
+- **Artículos existentes**: aparece un aviso "Hay N artículos sin código
+  interno" con el botón **Asignar códigos** (los numera en orden alfabético).
+  También se asigna al editar y guardar un artículo viejo.
+- En **Ingreso, Salida, Préstamo, Compra, Ajuste y Ubicaciones** se puede
+  escribir o **escanear** el código de barras o el código interno en lugar
+  del nombre; debajo se muestra qué artículo encontró. Si en un ingreso se
+  escanea un código de barras que no existe, el artículo nuevo se crea con
+  ese código de barras cargado.
+- La lista desplegable de artículos muestra el código junto al nombre.
+- Código en la planilla de **Toma de inventario** y en el reporte de stock.
+- Configuración opcional: `insumos.codigoBarrasObligatorio` y
+  `insumos.codigoOrigenObligatorio` (por defecto no obligatorios);
+  `codigos.prefijos.articulo` (por defecto `ART`).
+- `scripts/cargar-stock-inicial.js`: asigna el código interno y acepta código
+  de barras y de origen como columnas 9 y 10.
+- Reglas: sin cambios.
+
 ## [2.8.2] - 2026-12-17 — Capturar foto con la cámara
 - En la foto del artículo, además de **"Agregar foto"** (subir un archivo),
   nuevo botón **"Capturar foto"**: abre la webcam (o la cámara del celular),

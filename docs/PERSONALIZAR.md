@@ -109,6 +109,8 @@ textos: {
 | `unidadesMedida` | `['unidad','kg','g','litro','ml','caja','paquete','metro']` |
 | `unidadPorDefecto` | `unidad` (se usa al crear insumos desde Compras/Entradas) |
 | `factorAlertaMedia` | `1.5` — alerta amarilla entre mínimo y mínimo × factor |
+| `codigoBarrasObligatorio` | `false` — exigir código de barras al crear/editar un artículo |
+| `codigoOrigenObligatorio` | `false` — exigir código de origen al crear/editar un artículo |
 
 ## `prestamos`
 
@@ -136,8 +138,9 @@ mostrando lo que está bajo el mínimo).
 Cada operación recibe un código correlativo propio, con numeración separada
 por tipo: `digitos` (default 5) y `prefijos` (default `ingreso: 'ING'`,
 `salida: 'SAL'`, `prestamo: 'PRE'`, `devolucion: 'DEV'`, `ajuste: 'AJU'`,
-`compra: 'COM'`, `anulacion: 'ANU'`, `reposicion: 'REP'`). Cambiar un prefijo no modifica los
-códigos ya emitidos.
+`compra: 'COM'`, `anulacion: 'ANU'`, `reposicion: 'REP'`, `articulo: 'ART'`). Cambiar un prefijo no modifica los
+códigos ya emitidos. El prefijo `articulo` es el del **código interno** de cada artículo
+(ART-00001), que el sistema asigna solo.
 
 ## `ubicaciones`
 
